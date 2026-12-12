@@ -5,7 +5,7 @@ mod machine;
 use std::fmt;
 use std::sync::Arc;
 
-pub use machine::ProcMachineSource;
+pub use machine::{CoreTemperature, CpuTemperature, PowerEstimate, ProcMachineSource};
 
 /// Why a Source could not produce a reading this round.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +38,10 @@ pub struct MachineReading {
     /// CPU busy %, across all cores. `None` on the first read, which has nothing to compare with.
     pub cpu_percent: Option<f64>,
     pub memory: Memory,
+    /// CPU Temperature from the `coretemp` sensor. Fails on its own, without failing the rest of the reading.
+    pub temperature: Result<CpuTemperature, SourceError>,
+    /// The CPU package's Power Estimate from RAPL. Fails on its own (for example when not running as root).
+    pub power: Result<PowerEstimate, SourceError>,
 }
 
 /// Reads the Machine: `/proc` and `/sys` of the host.
