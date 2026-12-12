@@ -1,0 +1,100 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use super::{MachineReading, MachineSource, Memory, SourceError};
+
+/// The real Machine source: reads `proc/` under a root folder (`/` in production, the host's `/proc` mounted
+/// read-only; a fixture folder in tests).
+pub struct ProcMachineSource {
+    root: PathBuf,
+    /// CPU counters from the previous read, to compute busy % from the difference.
+    previous_cpu: Mutex<Option<CpuTimes>>,
+}
+
+impl ProcMachineSource {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            previous_cpu: Mutex::new(None),
+        }
+    }
+
+    fn read_proc(&self, file: &str) -> Result<String, SourceError> {
+        let path = self.root.join("proc").join(file);
+        fs::read_to_string(&path)
+            .map_err(|e| SourceError(format!("cannot read {}: {e}", path.display())))
+    }
+}
+
+impl MachineSource for ProcMachineSource {
+    fn read(&self) -> Result<MachineReading, SourceError> {
+        let memory = parse_meminfo(&self.read_proc("meminfo")?)?;
+        let now = parse_cpu_times(&self.read_proc("stat")?)?;
+
+        let mut previous = self.previous_cpu.lock().unwrap();
+        let cpu_percent = previous.and_then(|before| now.busy_percent_since(before));
+        *previous = Some(now);
+
+        Ok(MachineReading {
+            cpu_percent,
+            memory,
+        })
+    }
+}
+
+/// Jiffies from the aggregate `cpu` line of `/proc/stat`.
+#[derive(Clone, Copy, Debug)]
+struct CpuTimes {
+    total: u64,
+    idle: u64,
+}
+
+impl CpuTimes {
+    /// Busy % between `before` and `self`. `None` when no time passed or the counters went backwards (a reboot).
+    fn busy_percent_since(self, before: CpuTimes) -> Option<f64> {
+        let total = self.total.checked_sub(before.total)?;
+        let idle = self.idle.checked_sub(before.idle)?;
+        if total == 0 || idle > total {
+            return None;
+        }
+        Some((total - idle) as f64 / total as f64 * 100.0)
+    }
+}
+
+fn parse_cpu_times(stat: &str) -> Result<CpuTimes, SourceError> {
+    let line = stat
+        .lines()
+        .find(|l| l.split_whitespace().next() == Some("cpu"))
+        .ok_or_else(|| SourceError("no aggregate cpu line in /proc/stat".into()))?;
+    let fields: Vec<u64> = line
+        .split_whitespace()
+        .skip(1)
+        .map(|f| {
+            f.parse()
+                .map_err(|_| SourceError(format!("bad number {f:?} in /proc/stat cpu line")))
+        })
+        .collect::<Result<_, _>>()?;
+    if fields.len() < 4 {
+        return Err(SourceError("too few fields in /proc/stat cpu line".into()));
+    }
+    // user nice system idle iowait irq softirq steal; guest and guest_nice are already included in user and nice.
+    let total = fields.iter().take(8).sum();
+    let idle = fields[3] + fields.get(4).copied().unwrap_or(0);
+    Ok(CpuTimes { total, idle })
+}
+
+fn parse_meminfo(meminfo: &str) -> Result<Memory, SourceError> {
+    let kib = |key: &str| {
+        meminfo
+            .lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
+            .and_then(|rest| rest.trim().strip_suffix("kB")?.trim().parse::<u64>().ok())
+            .map(|kib| kib * 1024)
+            .ok_or_else(|| SourceError(format!("no {key} in /proc/meminfo")))
+    };
+    Ok(Memory {
+        total_bytes: kib("MemTotal")?,
+        available_bytes: kib("MemAvailable")?,
+    })
+}

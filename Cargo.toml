@@ -4,3 +4,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+axum = "0.8"
+jiff = "1.1.1"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "signal"] }
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+tempfile = "3.27.0"
+tower = { version = "0.5.3", features = ["util"] }
