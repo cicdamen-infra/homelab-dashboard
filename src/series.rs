@@ -1,0 +1,96 @@
+//! Series: the numbers the dashboard keeps history for. Every Series the collector records is stored, served by the
+//! JSON API and drawn as a sparkline on the overview, with no further code.
+//!
+//! To add a Machine metric: add a field to [`MachineReading`] (and its parsing in the Machine source), then push one
+//! [`Series`] for it in [`machine_series`]. That is the only place a Machine metric is named, labelled and given a
+//! unit.
+
+use serde::Serialize;
+
+use crate::sources::MachineReading;
+
+/// One value of a numeric series in one reading, with how to show it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Series {
+    /// Stable key of the series within its subject, such as `cpu_percent`. Used in URLs and in the store, so it must
+    /// stay the same across releases; use only `a-z`, `0-9` and `_`.
+    pub metric: String,
+    /// What the owner reads next to the sparkline, such as "CPU".
+    pub label: String,
+    pub unit: Unit,
+    pub value: f64,
+}
+
+impl Series {
+    pub fn new(
+        metric: impl Into<String>,
+        label: impl Into<String>,
+        unit: Unit,
+        value: f64,
+    ) -> Self {
+        Self {
+            metric: metric.into(),
+            label: label.into(),
+            unit,
+            value,
+        }
+    }
+}
+
+/// What a series' values measure, which decides how they are shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unit {
+    /// 0–100.
+    Percent,
+    Bytes,
+}
+
+impl Unit {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Unit::Percent => "percent",
+            Unit::Bytes => "bytes",
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "percent" => Some(Unit::Percent),
+            "bytes" => Some(Unit::Bytes),
+            _ => None,
+        }
+    }
+
+    /// A value as the owner reads it, such as `37.5%` or `4.0 GiB`.
+    pub fn format(self, value: f64) -> String {
+        const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+        match self {
+            Unit::Percent => format!("{value:.1}%"),
+            Unit::Bytes => format!("{:.1} GiB", value / GIB),
+        }
+    }
+}
+
+/// Every Series in one reading of the Machine's Usage, in the order the overview shows them. A value the reading
+/// lacks (CPU on the very first read) is left out.
+pub fn machine_series(reading: &MachineReading) -> Vec<Series> {
+    let memory = &reading.memory;
+    let mut series = Vec::new();
+    if let Some(cpu) = reading.cpu_percent {
+        series.push(Series::new("cpu_percent", "CPU", Unit::Percent, cpu));
+    }
+    series.push(Series::new(
+        "memory_used_bytes",
+        "Memory used",
+        Unit::Bytes,
+        memory.used_bytes() as f64,
+    ));
+    series.push(Series::new(
+        "memory_total_bytes",
+        "Memory total",
+        Unit::Bytes,
+        memory.total_bytes as f64,
+    ));
+    series
+}

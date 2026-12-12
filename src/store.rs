@@ -1,25 +1,62 @@
-//! History of readings, in SQLite.
+//! History of readings, in SQLite, as Series keyed by subject and metric.
+//!
+//! Raw readings are kept for [`RAW_FOR`]. [`Store::average_and_clean_up`] averages older ones into 1-minute points,
+//! kept for [`MINUTES_FOR`], and deletes anything older.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::sources::{MachineReading, Memory, SourceError};
+use crate::series::{Series, Unit};
 
 /// The subject under which the Machine's readings are stored, and the name of its Source.
 pub const MACHINE: &str = "machine";
 
-const CPU_PERCENT: &str = "cpu_percent";
-const MEMORY_TOTAL: &str = "memory_total_bytes";
-const MEMORY_AVAILABLE: &str = "memory_available_bytes";
+/// How long raw readings are kept before they are averaged into 1-minute points.
+pub const RAW_FOR: SignedDuration = SignedDuration::from_hours(24);
+/// How long 1-minute points are kept before they are deleted.
+pub const MINUTES_FOR: SignedDuration = SignedDuration::from_hours(7 * 24);
+
+const MINUTE_MS: i64 = 60_000;
 
 pub struct Store {
     db: Mutex<Connection>,
 }
 
 pub type StoreError = rusqlite::Error;
+
+/// What is known about a series: its label and unit, as last recorded.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeriesInfo {
+    pub subject: String,
+    pub metric: String,
+    pub label: String,
+    pub unit: Unit,
+}
+
+/// The values a subject's series had in its latest round.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Round {
+    pub at: Timestamp,
+    values: HashMap<String, f64>,
+}
+
+impl Round {
+    /// The value of `metric` in this round, if it had one.
+    pub fn value(&self, metric: &str) -> Option<f64> {
+        self.values.get(metric).copied()
+    }
+}
+
+/// Points of one series: times (Unix milliseconds) and values, in time order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Points {
+    pub times_ms: Vec<i64>,
+    pub values: Vec<f64>,
+}
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self, StoreError> {
@@ -33,6 +70,16 @@ impl Store {
     fn init(db: Connection) -> Result<Self, StoreError> {
         db.execute_batch(
             "PRAGMA journal_mode = WAL;
+             -- Every series ever recorded, with how to show it. position orders a subject's series on the page.
+             CREATE TABLE IF NOT EXISTS series (
+                 subject  TEXT NOT NULL,
+                 metric   TEXT NOT NULL,
+                 label    TEXT NOT NULL,
+                 unit     TEXT NOT NULL,
+                 position INTEGER NOT NULL,
+                 PRIMARY KEY (subject, metric)
+             );
+             -- Raw readings, kept for RAW_FOR.
              CREATE TABLE IF NOT EXISTS readings (
                  subject TEXT NOT NULL,
                  metric  TEXT NOT NULL,
@@ -40,6 +87,18 @@ impl Store {
                  value   REAL NOT NULL
              );
              CREATE INDEX IF NOT EXISTS readings_series ON readings (subject, metric, at_ms);
+             CREATE INDEX IF NOT EXISTS readings_at ON readings (at_ms);
+             -- 1-minute averages of older readings, kept for MINUTES_FOR. at_ms is the start of the minute,
+             -- count how many readings the average covers.
+             CREATE TABLE IF NOT EXISTS minutes (
+                 subject TEXT NOT NULL,
+                 metric  TEXT NOT NULL,
+                 at_ms   INTEGER NOT NULL,
+                 value   REAL NOT NULL,
+                 count   INTEGER NOT NULL,
+                 PRIMARY KEY (subject, metric, at_ms)
+             );
+             CREATE INDEX IF NOT EXISTS minutes_at ON minutes (at_ms);
              CREATE TABLE IF NOT EXISTS source_status (
                  source TEXT PRIMARY KEY,
                  at_ms  INTEGER NOT NULL,
@@ -49,66 +108,156 @@ impl Store {
         Ok(Self { db: Mutex::new(db) })
     }
 
-    /// Store one reading of the Machine taken at `at`, all of it or nothing.
-    pub fn record_machine(
+    /// Store one round of a subject's readings taken at `at`, all of it or nothing. The order of `series` is the
+    /// order the page shows them in.
+    pub fn record(
         &self,
+        subject: &str,
         at: Timestamp,
-        reading: &MachineReading,
+        series: &[Series],
     ) -> Result<(), StoreError> {
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction()?;
         {
+            let mut describe = tx.prepare_cached(
+                "INSERT INTO series (subject, metric, label, unit, position) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (subject, metric) DO UPDATE
+                 SET label = excluded.label, unit = excluded.unit, position = excluded.position",
+            )?;
             let mut insert = tx.prepare_cached(
                 "INSERT INTO readings (subject, metric, at_ms, value) VALUES (?1, ?2, ?3, ?4)",
             )?;
-            let mut record = |metric: &str, value: f64| {
-                insert.execute(params![MACHINE, metric, at.as_millisecond(), value])
-            };
-            if let Some(cpu) = reading.cpu_percent {
-                record(CPU_PERCENT, cpu)?;
+            for (position, s) in series.iter().enumerate() {
+                describe.execute(params![
+                    subject,
+                    s.metric,
+                    s.label,
+                    s.unit.key(),
+                    position as i64
+                ])?;
+                insert.execute(params![subject, s.metric, at.as_millisecond(), s.value])?;
             }
-            record(MEMORY_TOTAL, reading.memory.total_bytes as f64)?;
-            record(MEMORY_AVAILABLE, reading.memory.available_bytes as f64)?;
         }
         tx.commit()
     }
 
-    /// The Machine's most recent reading, as one consistent round, with when it was taken.
-    pub fn latest_machine(&self) -> Result<Option<(Timestamp, MachineReading)>, StoreError> {
-        let Some((at, total)) = self.latest(MACHINE, MEMORY_TOTAL)? else {
+    /// The subject's most recent round: every value taken at the latest time anything was recorded for it.
+    pub fn latest_round(&self, subject: &str) -> Result<Option<Round>, StoreError> {
+        let db = self.db.lock().unwrap();
+        let at_ms: Option<i64> = db.query_row(
+            "SELECT max(at_ms) FROM (
+                 SELECT max(at_ms) AS at_ms FROM readings WHERE subject = ?1
+                 UNION ALL SELECT max(at_ms) FROM minutes WHERE subject = ?1)",
+            params![subject],
+            |row| row.get(0),
+        )?;
+        let Some(at_ms) = at_ms else {
             return Ok(None);
         };
-        let reading = MachineReading {
-            cpu_percent: self.value_at(MACHINE, CPU_PERCENT, at)?,
-            memory: Memory {
-                total_bytes: total as u64,
-                available_bytes: self.value_at(MACHINE, MEMORY_AVAILABLE, at)?.unwrap_or(0.0)
-                    as u64,
-            },
-            usage: Default::default(),
-            // Placeholders until #8's wiring stores Temperature and Power Estimate.
-            temperature: Err(SourceError("not stored yet".into())),
-            power: Err(SourceError("not stored yet".into())),
-        };
-        Ok(Some((at, reading)))
+        let mut query = db.prepare_cached(
+            "SELECT metric, value FROM readings WHERE subject = ?1 AND at_ms = ?2
+             UNION ALL SELECT metric, value FROM minutes WHERE subject = ?1 AND at_ms = ?2",
+        )?;
+        let values = query
+            .query_map(params![subject, at_ms], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(Some(Round {
+            at: timestamp(at_ms),
+            values,
+        }))
     }
 
-    /// The value of a series in the round taken at `at`, if it has one.
-    fn value_at(
+    /// Every series of a subject, in the order the page shows them.
+    pub fn series_of(&self, subject: &str) -> Result<Vec<SeriesInfo>, StoreError> {
+        let db = self.db.lock().unwrap();
+        let mut query = db.prepare_cached(
+            "SELECT subject, metric, label, unit FROM series WHERE subject = ?1 ORDER BY position, metric",
+        )?;
+        query.query_map(params![subject], series_info)?.collect()
+    }
+
+    /// What is known about one series, or `None` if it was never recorded.
+    pub fn series_info(
         &self,
         subject: &str,
         metric: &str,
-        at: Timestamp,
-    ) -> Result<Option<f64>, StoreError> {
+    ) -> Result<Option<SeriesInfo>, StoreError> {
         self.db
             .lock()
             .unwrap()
             .query_row(
-                "SELECT value FROM readings WHERE subject = ?1 AND metric = ?2 AND at_ms = ?3",
-                params![subject, metric, at.as_millisecond()],
-                |row| row.get(0),
+                "SELECT subject, metric, label, unit FROM series WHERE subject = ?1 AND metric = ?2",
+                params![subject, metric],
+                series_info,
             )
             .optional()
+    }
+
+    /// The points of a series from `from` up to and including `to`: raw readings where they are still kept, 1-minute
+    /// averages where they are not. With `step`, points are averaged further into buckets of that length, each
+    /// timed at the bucket's start.
+    pub fn points(
+        &self,
+        subject: &str,
+        metric: &str,
+        from: Timestamp,
+        to: Timestamp,
+        step: Option<SignedDuration>,
+    ) -> Result<Points, StoreError> {
+        let step_ms = step.map_or(1, |s| s.as_millis().clamp(1, i64::MAX as i128) as i64);
+        let db = self.db.lock().unwrap();
+        let mut query = db.prepare_cached(
+            "SELECT (at_ms / ?5) * ?5 AS bucket, avg(value) FROM (
+                 SELECT at_ms, value FROM readings WHERE subject = ?1 AND metric = ?2 AND at_ms BETWEEN ?3 AND ?4
+                 UNION ALL
+                 SELECT at_ms, value FROM minutes  WHERE subject = ?1 AND metric = ?2 AND at_ms BETWEEN ?3 AND ?4)
+             GROUP BY bucket ORDER BY bucket",
+        )?;
+        let mut points = Points::default();
+        let rows = query.query_map(
+            params![
+                subject,
+                metric,
+                from.as_millisecond(),
+                to.as_millisecond(),
+                step_ms
+            ],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, f64>(1)?)),
+        )?;
+        for row in rows {
+            let (at_ms, value) = row?;
+            points.times_ms.push(at_ms);
+            points.values.push(value);
+        }
+        Ok(points)
+    }
+
+    /// The periodic history job: average raw readings older than [`RAW_FOR`] into 1-minute points, and delete
+    /// 1-minute points older than [`MINUTES_FOR`]. Only whole minutes are averaged, so a minute's point always
+    /// covers every reading taken in it.
+    pub fn average_and_clean_up(&self, now: Timestamp) -> Result<(), StoreError> {
+        let now_ms = now.as_millisecond();
+        let raw_before = (now_ms - RAW_FOR.as_millis() as i64).div_euclid(MINUTE_MS) * MINUTE_MS;
+        let minutes_before = now_ms - MINUTES_FOR.as_millis() as i64;
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction()?;
+        tx.execute(
+            "INSERT INTO minutes (subject, metric, at_ms, value, count)
+             SELECT subject, metric, (at_ms / ?2) * ?2, avg(value), count(*) FROM readings WHERE at_ms < ?1
+             GROUP BY subject, metric, (at_ms / ?2) * ?2
+             ON CONFLICT (subject, metric, at_ms) DO UPDATE
+             SET value = (value * count + excluded.value * excluded.count) / (count + excluded.count),
+                 count = count + excluded.count",
+            params![raw_before, MINUTE_MS],
+        )?;
+        tx.execute("DELETE FROM readings WHERE at_ms < ?1", params![raw_before])?;
+        tx.execute(
+            "DELETE FROM minutes WHERE at_ms < ?1",
+            params![minutes_before],
+        )?;
+        tx.commit()
     }
 
     /// Record how a Source did in the round at `at`: `None` when it answered, the reason when it failed.
@@ -140,26 +289,24 @@ impl Store {
             .optional()?
             .flatten())
     }
+}
 
-    /// The most recent reading of a series, with when it was taken.
-    fn latest(&self, subject: &str, metric: &str) -> Result<Option<(Timestamp, f64)>, StoreError> {
-        self.db
-            .lock()
-            .unwrap()
-            .query_row(
-                "SELECT at_ms, value FROM readings WHERE subject = ?1 AND metric = ?2
-                 ORDER BY at_ms DESC LIMIT 1",
-                params![subject, metric],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, f64>(1)?)),
+fn series_info(row: &rusqlite::Row) -> rusqlite::Result<SeriesInfo> {
+    let unit: String = row.get(3)?;
+    Ok(SeriesInfo {
+        subject: row.get(0)?,
+        metric: row.get(1)?,
+        label: row.get(2)?,
+        unit: Unit::from_key(&unit).ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                3,
+                rusqlite::types::Type::Text,
+                format!("unknown unit {unit:?}").into(),
             )
-            .optional()
-            .map(|found| {
-                found.map(|(ms, v)| {
-                    (
-                        Timestamp::from_millisecond(ms).expect("stored timestamp"),
-                        v,
-                    )
-                })
-            })
-    }
+        })?,
+    })
+}
+
+fn timestamp(ms: i64) -> Timestamp {
+    Timestamp::from_millisecond(ms).expect("stored timestamp")
 }
