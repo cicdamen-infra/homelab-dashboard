@@ -6,37 +6,38 @@ pub mod store;
 mod web;
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use clock::Clock;
+use jiff::Timestamp;
 use sources::Sources;
-use store::Store;
+use store::{MACHINE, Store, StoreError};
 
 /// How often the collector asks every Source for readings.
-pub const COLLECT_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+pub const COLLECT_EVERY: Duration = Duration::from_secs(10);
 
-/// The subject name under which the Machine's readings are stored.
-pub(crate) const MACHINE: &str = "machine";
-
-/// The collector, the store and the web server, sharing one state.
+/// The dashboard: the collector, the store and the web server, sharing one state. (Not an **App**: in the glossary
+/// that is an Argo CD Application the dashboard shows.)
 #[derive(Clone)]
-pub struct App {
-    inner: Arc<Inner>,
+pub struct Dashboard {
+    shared: Arc<Shared>,
 }
 
-pub(crate) struct Inner {
+/// What the collector and the web server share.
+pub(crate) struct Shared {
     pub(crate) sources: Sources,
     pub(crate) store: Store,
     pub(crate) clock: Arc<dyn Clock>,
-    /// When the last collector round finished, for the health endpoint. Not persisted: after a restart the app is
-    /// unhealthy until its first round.
-    pub(crate) last_round: Mutex<Option<jiff::Timestamp>>,
+    /// When the last collector round finished, for the health endpoint. Not persisted: after a restart the dashboard
+    /// is unhealthy until its first round.
+    pub(crate) last_round: Mutex<Option<Timestamp>>,
 }
 
-impl App {
+impl Dashboard {
     pub fn new(sources: Sources, store: Store, clock: Arc<dyn Clock>) -> Self {
         Self {
-            inner: Arc::new(Inner {
+            shared: Arc::new(Shared {
                 sources,
                 store,
                 clock,
@@ -45,12 +46,15 @@ impl App {
         }
     }
 
-    /// One collector round: ask every Source for readings and store them.
+    /// One collector round: ask every Source for readings and store them. A round whose readings can't be stored is
+    /// reported and skipped; it doesn't count as finished, so the health endpoint notices if that keeps happening.
     pub async fn collect_once(&self) {
-        let inner = self.inner.clone();
-        tokio::task::spawn_blocking(move || inner.collect())
-            .await
-            .expect("collector round panicked");
+        let shared = self.shared.clone();
+        match tokio::task::spawn_blocking(move || shared.collect()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => eprintln!("collector round not stored: {e}"),
+            Err(e) => eprintln!("collector round panicked: {e}"),
+        }
     }
 
     /// Run a collector round every [`COLLECT_EVERY`], forever. A slow round delays the next instead of piling up.
@@ -64,43 +68,21 @@ impl App {
     }
 
     pub fn router(&self) -> Router {
-        web::router(self.inner.clone())
+        web::router(self.shared.clone())
     }
 }
 
-impl Inner {
-    fn collect(&self) {
+impl Shared {
+    fn collect(&self) -> Result<(), StoreError> {
         let at = self.clock.now();
         match self.sources.machine.read() {
             Ok(reading) => {
-                self.store.record_source(MACHINE, at, None).unwrap();
-                self.store_machine(at, &reading);
+                self.store.record_machine(at, &reading)?;
+                self.store.record_source_status(MACHINE, at, None)?;
             }
-            Err(e) => self.store.record_source(MACHINE, at, Some(&e.0)).unwrap(),
+            Err(e) => self.store.record_source_status(MACHINE, at, Some(&e.0))?,
         }
         *self.last_round.lock().unwrap() = Some(self.clock.now());
-    }
-
-    fn store_machine(&self, at: jiff::Timestamp, reading: &sources::MachineReading) {
-        {
-            if let Some(cpu) = reading.cpu_percent {
-                self.store.record(MACHINE, "cpu_percent", at, cpu).unwrap();
-            }
-            let mem = reading.memory;
-            self.store
-                .record(MACHINE, "memory_total_bytes", at, mem.total_bytes as f64)
-                .unwrap();
-            self.store
-                .record(
-                    MACHINE,
-                    "memory_available_bytes",
-                    at,
-                    mem.available_bytes as f64,
-                )
-                .unwrap();
-            self.store
-                .record(MACHINE, "memory_used_bytes", at, mem.used_bytes() as f64)
-                .unwrap();
-        }
+        Ok(())
     }
 }

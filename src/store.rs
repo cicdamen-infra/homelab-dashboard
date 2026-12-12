@@ -6,6 +6,15 @@ use std::sync::Mutex;
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::sources::{MachineReading, Memory};
+
+/// The subject under which the Machine's readings are stored, and the name of its Source.
+pub const MACHINE: &str = "machine";
+
+const CPU_PERCENT: &str = "cpu_percent";
+const MEMORY_TOTAL: &str = "memory_total_bytes";
+const MEMORY_AVAILABLE: &str = "memory_available_bytes";
+
 pub struct Store {
     db: Mutex<Connection>,
 }
@@ -40,23 +49,66 @@ impl Store {
         Ok(Self { db: Mutex::new(db) })
     }
 
-    /// Store one reading of `metric` for `subject` (for example the Machine) taken at `at`.
-    pub fn record(
+    /// Store one reading of the Machine taken at `at`, all of it or nothing.
+    pub fn record_machine(
+        &self,
+        at: Timestamp,
+        reading: &MachineReading,
+    ) -> Result<(), StoreError> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction()?;
+        {
+            let mut insert = tx.prepare_cached(
+                "INSERT INTO readings (subject, metric, at_ms, value) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            let mut record = |metric: &str, value: f64| {
+                insert.execute(params![MACHINE, metric, at.as_millisecond(), value])
+            };
+            if let Some(cpu) = reading.cpu_percent {
+                record(CPU_PERCENT, cpu)?;
+            }
+            record(MEMORY_TOTAL, reading.memory.total_bytes as f64)?;
+            record(MEMORY_AVAILABLE, reading.memory.available_bytes as f64)?;
+        }
+        tx.commit()
+    }
+
+    /// The Machine's most recent reading, as one consistent round, with when it was taken.
+    pub fn latest_machine(&self) -> Result<Option<(Timestamp, MachineReading)>, StoreError> {
+        let Some((at, total)) = self.latest(MACHINE, MEMORY_TOTAL)? else {
+            return Ok(None);
+        };
+        let reading = MachineReading {
+            cpu_percent: self.value_at(MACHINE, CPU_PERCENT, at)?,
+            memory: Memory {
+                total_bytes: total as u64,
+                available_bytes: self.value_at(MACHINE, MEMORY_AVAILABLE, at)?.unwrap_or(0.0)
+                    as u64,
+            },
+        };
+        Ok(Some((at, reading)))
+    }
+
+    /// The value of a series in the round taken at `at`, if it has one.
+    fn value_at(
         &self,
         subject: &str,
         metric: &str,
         at: Timestamp,
-        value: f64,
-    ) -> Result<(), StoreError> {
-        self.db.lock().unwrap().execute(
-            "INSERT INTO readings (subject, metric, at_ms, value) VALUES (?1, ?2, ?3, ?4)",
-            params![subject, metric, at.as_millisecond(), value],
-        )?;
-        Ok(())
+    ) -> Result<Option<f64>, StoreError> {
+        self.db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT value FROM readings WHERE subject = ?1 AND metric = ?2 AND at_ms = ?3",
+                params![subject, metric, at.as_millisecond()],
+                |row| row.get(0),
+            )
+            .optional()
     }
 
     /// Record how a Source did in the round at `at`: `None` when it answered, the reason when it failed.
-    pub fn record_source(
+    pub fn record_source_status(
         &self,
         source: &str,
         at: Timestamp,
@@ -86,11 +138,7 @@ impl Store {
     }
 
     /// The most recent reading of a series, with when it was taken.
-    pub fn latest(
-        &self,
-        subject: &str,
-        metric: &str,
-    ) -> Result<Option<(Timestamp, f64)>, StoreError> {
+    fn latest(&self, subject: &str, metric: &str) -> Result<Option<(Timestamp, f64)>, StoreError> {
         self.db
             .lock()
             .unwrap()

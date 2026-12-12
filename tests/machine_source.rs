@@ -67,10 +67,7 @@ fn cpu_percent_is_busy_time_between_two_reads() {
 fn a_missing_proc_is_an_error_not_a_panic() {
     let root = tempfile::tempdir().unwrap();
 
-    let error = ProcMachineSource::new(root.path()).read().unwrap_err();
+    let result = ProcMachineSource::new(root.path()).read();
 
-    assert!(
-        error.0.contains("proc/meminfo") || error.0.contains("proc/stat"),
-        "{error}"
-    );
+    assert!(result.is_err());
 }

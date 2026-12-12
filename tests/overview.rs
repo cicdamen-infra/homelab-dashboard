@@ -89,3 +89,36 @@ async fn overview_refreshes_itself_every_10_seconds() {
         "{page}"
     );
 }
+
+#[tokio::test]
+async fn an_unavailable_machine_still_shows_when_it_was_last_read() {
+    let h = harness();
+    h.app.collect_once().await;
+    h.clock.advance(jiff::SignedDuration::from_secs(10));
+    h.machine
+        .set(Err(homelab_dashboard::sources::SourceError("boom".into())));
+    h.app.collect_once().await;
+
+    let (_, page) = get(&h.app, "/").await;
+
+    assert!(page.contains("unavailable"), "{page}");
+    assert!(
+        page.contains("2026-12-12T18:00:00Z"),
+        "last good reading time missing: {page}"
+    );
+}
+
+#[tokio::test]
+async fn cpu_is_never_shown_from_an_older_round_than_the_memory_next_to_it() {
+    let h = harness();
+    h.machine.set(Ok(reading(Some(37.5), 11 * GIB, 7 * GIB)));
+    h.app.collect_once().await;
+    h.clock.advance(jiff::SignedDuration::from_secs(10));
+    h.machine.set(Ok(reading(None, 11 * GIB, 6 * GIB)));
+    h.app.collect_once().await;
+
+    let (_, page) = get(&h.app, "/").await;
+
+    assert!(!page.contains("37.5%"), "stale CPU shown: {page}");
+    assert!(page.contains("5.0 GiB used"), "{page}");
+}

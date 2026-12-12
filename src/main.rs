@@ -8,7 +8,7 @@ use std::env;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use homelab_dashboard::App;
+use homelab_dashboard::Dashboard;
 use homelab_dashboard::clock::SystemClock;
 use homelab_dashboard::sources::{ProcMachineSource, Sources};
 use homelab_dashboard::store::Store;
@@ -28,7 +28,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sources = Sources {
         machine: Arc::new(ProcMachineSource::new(&host_root)),
     };
-    let app = App::new(sources, store, Arc::new(SystemClock));
+    let app = Dashboard::new(sources, store, Arc::new(SystemClock));
 
     tokio::spawn(app.clone().run_collector());
 

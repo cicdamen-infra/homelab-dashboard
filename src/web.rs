@@ -7,61 +7,72 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Html;
 use axum::routing::get;
+use jiff::SignedDuration;
 
-use crate::{Inner, MACHINE};
+use crate::store::MACHINE;
+use crate::{COLLECT_EVERY, Shared};
 
-pub(crate) fn router(inner: Arc<Inner>) -> Router {
+pub(crate) fn router(shared: Arc<Shared>) -> Router {
     Router::new()
         .route("/", get(overview))
         .route("/health", get(health))
-        .with_state(inner)
+        .with_state(shared)
 }
 
-/// How long after the last collector round the app still counts as healthy: three missed 10-second rounds.
-const HEALTHY_FOR: jiff::SignedDuration = jiff::SignedDuration::from_secs(30);
+/// How many collector rounds may be missed before the dashboard counts as unhealthy.
+const MISSED_ROUNDS: u32 = 3;
 
-async fn health(State(inner): State<Arc<Inner>>) -> (StatusCode, &'static str) {
-    let last = *inner.last_round.lock().unwrap();
+async fn health(State(shared): State<Arc<Shared>>) -> (StatusCode, &'static str) {
+    let healthy_for =
+        SignedDuration::try_from(COLLECT_EVERY * MISSED_ROUNDS).expect("small duration");
+    let last = *shared.last_round.lock().unwrap();
     match last {
-        Some(at) if inner.clock.now().duration_since(at) <= HEALTHY_FOR => (StatusCode::OK, "ok"),
+        Some(at) if shared.clock.now().duration_since(at) <= healthy_for => (StatusCode::OK, "ok"),
         Some(_) => (StatusCode::SERVICE_UNAVAILABLE, "collector stalled"),
         None => (StatusCode::SERVICE_UNAVAILABLE, "no collection round yet"),
     }
 }
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+const NO_VALUE: &str = "–";
 
-async fn overview(State(inner): State<Arc<Inner>>) -> Html<String> {
-    let machine = match inner.store.source_error(MACHINE).unwrap() {
-        Some(reason) => format!(
-            "<p class=\"unavailable\">Machine unavailable: {}</p>",
-            escape(&reason)
-        ),
-        None => machine_card(&inner),
-    };
+async fn overview(State(shared): State<Arc<Shared>>) -> Html<String> {
+    let refresh = COLLECT_EVERY.as_secs();
+    let machine = machine_card(&shared);
     Html(format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <meta http-equiv=\"refresh\" content=\"10\"><title>Homelab</title></head><body>\
+         <meta http-equiv=\"refresh\" content=\"{refresh}\"><title>Homelab</title></head><body>\
          <h1>Homelab</h1><section><h2>Machine</h2>{machine}</section></body></html>"
     ))
 }
 
-fn machine_card(inner: &Inner) -> String {
-    let latest = |metric: &str| inner.store.latest(MACHINE, metric).unwrap().map(|(_, v)| v);
-    let cpu = latest("cpu_percent").map_or("–".to_string(), |v| format!("{v:.1}%"));
-    let gib =
-        |metric: &str| latest(metric).map_or("–".to_string(), |v| format!("{:.1} GiB", v / GIB));
-    let read_at = inner
-        .store
-        .latest(MACHINE, "memory_total_bytes")
-        .unwrap()
+fn machine_card(shared: &Shared) -> String {
+    let latest = shared.store.latest_machine().unwrap();
+    let read_at = latest
+        .as_ref()
         .map_or("never".to_string(), |(at, _)| at.to_string());
+    let read_at = format!("<p class=\"read-at\">Last read {read_at}</p>");
+
+    if let Some(reason) = shared.store.source_error(MACHINE).unwrap() {
+        return format!(
+            "<p class=\"unavailable\">Machine unavailable: {}</p>{read_at}",
+            escape(&reason)
+        );
+    }
+    let Some((_, reading)) = latest else {
+        return read_at;
+    };
+    let cpu = reading
+        .cpu_percent
+        .map_or(NO_VALUE.to_string(), |v| format!("{v:.1}%"));
+    let gib = |bytes: u64| format!("{:.1} GiB", bytes as f64 / GIB);
+    let memory = reading.memory;
     format!(
-        "<p>CPU {cpu}</p><p>Memory {} used, {} available, {} total</p><p class=\"read-at\">Last read {read_at}</p>",
-        gib("memory_used_bytes"),
-        gib("memory_available_bytes"),
-        gib("memory_total_bytes"),
+        "<p>CPU {cpu}</p><p>Memory {} used, {} available, {} total</p>{read_at}",
+        gib(memory.used_bytes()),
+        gib(memory.available_bytes),
+        gib(memory.total_bytes),
     )
 }
 

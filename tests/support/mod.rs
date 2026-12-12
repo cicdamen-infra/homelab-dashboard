@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use homelab_dashboard::App;
+use homelab_dashboard::Dashboard;
 use homelab_dashboard::clock::ManualClock;
 use homelab_dashboard::sources::{MachineReading, MachineSource, Memory, SourceError, Sources};
 use homelab_dashboard::store::Store;
@@ -41,7 +41,7 @@ pub fn reading(cpu_percent: Option<f64>, total: u64, available: u64) -> MachineR
 }
 
 pub struct Harness {
-    pub app: App,
+    pub app: Dashboard,
     pub clock: Arc<ManualClock>,
     pub machine: Arc<FakeMachine>,
 }
@@ -57,7 +57,7 @@ pub fn harness() -> Harness {
         11 * GIB,
         7 * GIB,
     )))));
-    let app = App::new(
+    let app = Dashboard::new(
         Sources {
             machine: machine.clone(),
         },
@@ -71,7 +71,7 @@ pub fn harness() -> Harness {
     }
 }
 
-pub async fn get(app: &App, path: &str) -> (StatusCode, String) {
+pub async fn get(app: &Dashboard, path: &str) -> (StatusCode, String) {
     let response = app
         .router()
         .oneshot(Request::get(path).body(Body::empty()).unwrap())
