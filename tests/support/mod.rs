@@ -2,12 +2,17 @@
 #![allow(dead_code)]
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use homelab_dashboard::Dashboard;
 use homelab_dashboard::clock::ManualClock;
-use homelab_dashboard::sources::{MachineReading, MachineSource, Memory, SourceError, Sources};
+use homelab_dashboard::sources::{
+    CoreTemperature, CpuTemperature, DiskThroughput, LoadAverage, MachineReading, MachineSource,
+    Memory, NetworkInterface, NetworkThroughput, PowerEstimate, SourceError, Sources, Swap,
+    UsageDetail,
+};
 use homelab_dashboard::store::Store;
 use http_body_util::BodyExt;
 use jiff::Timestamp;
@@ -37,9 +42,65 @@ pub fn reading(cpu_percent: Option<f64>, total: u64, available: u64) -> MachineR
             total_bytes: total,
             available_bytes: available,
         },
-        usage: Default::default(),
-        temperature: Err(SourceError("not faked".into())),
-        power: Err(SourceError("not faked".into())),
+        usage: usage(),
+        temperature: Ok(temperature(52.0)),
+        power: Ok(power()),
+    }
+}
+
+/// A full Usage, with values unlike any other in [`reading`] so each can be found on the page.
+pub fn usage() -> UsageDetail {
+    UsageDetail {
+        per_core_cpu_percent: Some(vec![11.0, 22.0, 33.0, 44.0]),
+        load_average: Some(LoadAverage {
+            one: 0.42,
+            five: 0.73,
+            fifteen: 1.05,
+        }),
+        swap: Some(Swap {
+            used_bytes: GIB / 2,
+            total_bytes: 2 * GIB,
+        }),
+        uptime: Some(Duration::from_secs(3 * 86_400 + 4 * 3_600 + 5 * 60)),
+        network: vec![
+            interface("br0", 1_536_000.0, 256_000.0),
+            interface("tailscale0", 2_048.0, 512.0),
+        ],
+        disk_io: Some(DiskThroughput {
+            read_bytes_per_second: 3.0 * 1024.0 * 1024.0,
+            write_bytes_per_second: 768.0 * 1024.0,
+        }),
+    }
+}
+
+pub fn interface(name: &str, in_bytes: f64, out_bytes: f64) -> NetworkInterface {
+    NetworkInterface {
+        name: name.into(),
+        throughput: Some(NetworkThroughput {
+            in_bytes_per_second: in_bytes,
+            out_bytes_per_second: out_bytes,
+        }),
+    }
+}
+
+/// CPU Temperature with the package at `package_celsius` and four cooler cores.
+pub fn temperature(package_celsius: f64) -> CpuTemperature {
+    CpuTemperature {
+        package_celsius,
+        cores: (0..4)
+            .map(|i| CoreTemperature {
+                label: format!("Core {i}"),
+                celsius: 45.0 + f64::from(i),
+            })
+            .collect(),
+    }
+}
+
+pub fn power() -> PowerEstimate {
+    PowerEstimate {
+        package_watts: Some(6.4),
+        core_watts: Some(3.5),
+        uncore_watts: Some(1.8),
     }
 }
 
@@ -102,4 +163,75 @@ pub async fn collect_cpu(h: &Harness, cpu_percent: f64, then: jiff::SignedDurati
         .set(Ok(reading(Some(cpu_percent), 11 * GIB, 7 * GIB)));
     h.app.collect_once().await;
     h.clock.advance(then);
+}
+
+/// One sparkline on a page, found by its label.
+#[derive(Debug)]
+pub struct Sparkline {
+    /// The value shown beside it, as the owner reads it.
+    pub value: String,
+    /// Its colour: `normal`, `amber` or `red`.
+    pub level: String,
+    /// Where its chart gets its data, unescaped.
+    pub src: String,
+}
+
+/// The sparkline labelled `label` on `page`, if there is one.
+pub fn sparkline(page: &str, label: &str) -> Option<Sparkline> {
+    let figure = page
+        .split("<figure class=\"sparkline\">")
+        .skip(1)
+        .map(|f| f.split("</figure>").next().unwrap())
+        .find(|f| f.contains(&format!("<span class=\"label\">{label}</span>")))?;
+    let after = |marker: &str| {
+        figure
+            .split(marker)
+            .nth(1)
+            .map(|rest| rest.split('"').next().unwrap().to_string())
+    };
+    let value = figure
+        .split("<span class=\"value")
+        .nth(1)?
+        .split_once('>')?
+        .1
+        .split('<')
+        .next()?
+        .to_string();
+    Some(Sparkline {
+        value,
+        level: after("data-level=\"")?,
+        src: after("data-src=\"")?.replace("&amp;", "&"),
+    })
+}
+
+/// Check that `label` shows `value` in the section headed `heading` of `page`, with a sparkline whose data is the
+/// Machine Series `metric`, served by the JSON API with one point. Returns that Series as served.
+pub async fn assert_machine_series_shown(
+    app: &Dashboard,
+    page: &str,
+    (heading, label, value, metric): (&str, &str, &str, &str),
+) -> serde_json::Value {
+    let section = section(page, heading).unwrap_or_else(|| panic!("no {heading} section: {page}"));
+    let shown = sparkline(section, label)
+        .unwrap_or_else(|| panic!("no sparkline {label:?} in {heading}: {section}"));
+    assert_eq!(shown.value, value, "{label}");
+    assert!(
+        shown
+            .src
+            .starts_with(&format!("/api/series/machine/{metric}?")),
+        "{label}: {}",
+        shown.src
+    );
+    let (status, series) = get_json(app, &shown.src).await;
+    assert_eq!(status, StatusCode::OK, "{metric}");
+    assert_eq!(series["label"], label, "{metric}");
+    assert_eq!(series["v"].as_array().unwrap().len(), 1, "{metric}");
+    series
+}
+
+/// The section of `page` headed `heading`: everything up to the next section.
+pub fn section<'a>(page: &'a str, heading: &str) -> Option<&'a str> {
+    let start = page.find(&format!(">{heading}</h3>"))?;
+    let rest = &page[start..];
+    Some(rest.split("</section>").next().unwrap())
 }

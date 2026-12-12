@@ -10,10 +10,18 @@ use std::sync::Mutex;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::series::{SeriesReading, Unit};
+use crate::level::Threshold;
+use crate::series::{Section, SeriesReading, Unit};
 
 /// The subject under which the Machine's readings are stored, and the name of its Source.
 pub const MACHINE: &str = "machine";
+
+/// The name under which a section of a subject records its own status, when it can fail on its own while the rest of
+/// its Source answers (the Machine's Temperature and Power Estimate). Its status lives beside the Sources' own in
+/// [`Store::record_source_status`], as part of the current snapshot rather than the numeric history.
+pub fn section_source(subject: &str, section: Section) -> String {
+    format!("{subject}/{}", section.key())
+}
 
 /// How long raw readings are kept before they are averaged into 1-minute points.
 pub const RAW_FOR: SignedDuration = SignedDuration::from_hours(24);
@@ -35,6 +43,8 @@ pub struct SeriesInfo {
     pub metric: String,
     pub label: String,
     pub unit: Unit,
+    pub section: Section,
+    pub threshold: Option<Threshold>,
 }
 
 /// The values a subject's series had in its latest round.
@@ -77,6 +87,9 @@ impl Store {
                  label    TEXT NOT NULL,
                  unit     TEXT NOT NULL,
                  position INTEGER NOT NULL,
+                 section  TEXT NOT NULL DEFAULT 'other',
+                 -- The key of the Threshold the series' values are coloured by, if any.
+                 threshold TEXT,
                  PRIMARY KEY (subject, metric)
              );
              -- Raw readings, kept for RAW_FOR.
@@ -106,6 +119,8 @@ impl Store {
                  error  TEXT
              );",
         )?;
+        add_column(&db, "series", "section", "TEXT NOT NULL DEFAULT 'other'")?;
+        add_column(&db, "series", "threshold", "TEXT")?;
         Ok(Self { db: Mutex::new(db) })
     }
 
@@ -121,9 +136,11 @@ impl Store {
         let tx = db.transaction()?;
         {
             let mut describe = tx.prepare_cached(
-                "INSERT INTO series (subject, metric, label, unit, position) VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO series (subject, metric, label, unit, position, section, threshold)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                  ON CONFLICT (subject, metric) DO UPDATE
-                 SET label = excluded.label, unit = excluded.unit, position = excluded.position",
+                 SET label = excluded.label, unit = excluded.unit, position = excluded.position,
+                     section = excluded.section, threshold = excluded.threshold",
             )?;
             let mut insert = tx.prepare_cached(
                 "INSERT INTO readings (subject, metric, at_ms, value) VALUES (?1, ?2, ?3, ?4)",
@@ -134,7 +151,9 @@ impl Store {
                     s.metric,
                     s.label,
                     s.unit.key(),
-                    position as i64
+                    position as i64,
+                    s.section.key(),
+                    s.threshold.map(Threshold::key),
                 ])?;
                 insert.execute(params![subject, s.metric, at.as_millisecond(), s.value])?;
             }
@@ -174,7 +193,8 @@ impl Store {
     pub fn series_of(&self, subject: &str) -> Result<Vec<SeriesInfo>, StoreError> {
         let db = self.db.lock().unwrap();
         let mut query = db.prepare_cached(
-            "SELECT subject, metric, label, unit FROM series WHERE subject = ?1 ORDER BY position, metric",
+            "SELECT subject, metric, label, unit, section, threshold FROM series WHERE subject = ?1
+             ORDER BY position, metric",
         )?;
         query.query_map(params![subject], series_info)?.collect()
     }
@@ -189,7 +209,7 @@ impl Store {
             .lock()
             .unwrap()
             .query_row(
-                "SELECT subject, metric, label, unit FROM series WHERE subject = ?1 AND metric = ?2",
+                "SELECT subject, metric, label, unit, section, threshold FROM series WHERE subject = ?1 AND metric = ?2",
                 params![subject, metric],
                 series_info,
             )
@@ -292,9 +312,33 @@ impl Store {
     }
 }
 
+/// Add a column to a table made by an earlier release, unless it is there already.
+fn add_column(
+    db: &Connection,
+    table: &str,
+    column: &str,
+    definition: &str,
+) -> Result<(), StoreError> {
+    let exists = db
+        .prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2")?
+        .exists(params![table, column])?;
+    if !exists {
+        db.execute_batch(&format!(
+            "ALTER TABLE {table} ADD COLUMN {column} {definition}"
+        ))?;
+    }
+    Ok(())
+}
+
 fn series_info(row: &rusqlite::Row) -> rusqlite::Result<SeriesInfo> {
     let unit: String = row.get(3)?;
+    let section: String = row.get(4)?;
+    let threshold: Option<String> = row.get(5)?;
     Ok(SeriesInfo {
+        // A threshold this release doesn't know leaves the value uncoloured.
+        threshold: threshold.as_deref().and_then(Threshold::from_key),
+        // A section this release doesn't know (written by a newer one) shows under Other.
+        section: Section::from_key(&section).unwrap_or(Section::Other),
         subject: row.get(0)?,
         metric: row.get(1)?,
         label: row.get(2)?,

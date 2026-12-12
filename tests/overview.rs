@@ -59,7 +59,7 @@ async fn a_source_that_recovers_is_no_longer_unavailable() {
     let (_, page) = get(&h.app, "/").await;
 
     assert!(
-        !page.contains("unavailable"),
+        !page.contains(r#"class="unavailable""#),
         "still marked unavailable: {page}"
     );
     assert!(page.contains("5.0%"), "{page}");

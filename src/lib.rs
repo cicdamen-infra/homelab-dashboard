@@ -1,6 +1,7 @@
 //! Homelab dashboard: a read-only status page for the homelab. See `GLOSSARY.md` for the terms used here.
 
 pub mod clock;
+pub mod level;
 pub mod series;
 pub mod sources;
 pub mod store;
@@ -13,7 +14,7 @@ use axum::Router;
 use clock::Clock;
 use jiff::Timestamp;
 use sources::Sources;
-use store::{MACHINE, Store, StoreError};
+use store::{MACHINE, Store, StoreError, section_source};
 
 /// How often the collector asks every Source for readings.
 pub const COLLECT_EVERY: Duration = Duration::from_secs(10);
@@ -81,6 +82,13 @@ impl Shared {
             Ok(reading) => {
                 self.store
                     .record(MACHINE, at, &series::machine_series(&reading))?;
+                for (section, error) in series::machine_section_errors(&reading) {
+                    self.store.record_source_status(
+                        &section_source(MACHINE, section),
+                        at,
+                        error.map(|e| e.0.as_str()),
+                    )?;
+                }
                 self.store.record_source_status(MACHINE, at, None)?;
             }
             Err(e) => self.store.record_source_status(MACHINE, at, Some(&e.0))?,
