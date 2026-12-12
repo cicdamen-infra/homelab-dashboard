@@ -1,0 +1,91 @@
+mod support;
+
+use axum::http::StatusCode;
+use support::*;
+
+#[tokio::test]
+async fn overview_shows_machine_cpu_and_memory_after_a_collection_round() {
+    let h = harness();
+    h.machine.set(Ok(reading(Some(37.5), 11 * GIB, 7 * GIB)));
+
+    h.app.collect_once().await;
+    let (status, page) = get(&h.app, "/").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("37.5%"), "CPU % missing: {page}");
+    assert!(page.contains("4.0 GiB used"), "memory used missing: {page}");
+    assert!(
+        page.contains("7.0 GiB available"),
+        "memory available missing: {page}"
+    );
+    assert!(
+        page.contains("11.0 GiB total"),
+        "memory total missing: {page}"
+    );
+}
+
+#[tokio::test]
+async fn a_failing_source_shows_unavailable_and_the_page_still_renders() {
+    let h = harness();
+    h.machine.set(Err(homelab_dashboard::sources::SourceError(
+        "cannot read /proc/stat".into(),
+    )));
+
+    h.app.collect_once().await;
+    let (status, page) = get(&h.app, "/").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("Machine"), "section heading missing: {page}");
+    assert!(
+        page.contains("unavailable"),
+        "unavailable marker missing: {page}"
+    );
+    assert!(
+        page.contains("cannot read /proc/stat"),
+        "reason missing: {page}"
+    );
+}
+
+#[tokio::test]
+async fn a_source_that_recovers_is_no_longer_unavailable() {
+    let h = harness();
+    h.machine
+        .set(Err(homelab_dashboard::sources::SourceError("boom".into())));
+    h.app.collect_once().await;
+
+    h.machine.set(Ok(reading(Some(5.0), 11 * GIB, 7 * GIB)));
+    h.clock.advance(jiff::SignedDuration::from_secs(10));
+    h.app.collect_once().await;
+    let (_, page) = get(&h.app, "/").await;
+
+    assert!(
+        !page.contains("unavailable"),
+        "still marked unavailable: {page}"
+    );
+    assert!(page.contains("5.0%"), "{page}");
+}
+
+#[tokio::test]
+async fn overview_shows_when_the_machine_was_last_read() {
+    let h = harness();
+    h.app.collect_once().await;
+    h.clock.advance(jiff::SignedDuration::from_secs(10));
+    h.app.collect_once().await;
+
+    let (_, page) = get(&h.app, "/").await;
+
+    assert!(
+        page.contains("2026-12-12T18:00:10Z"),
+        "last reading time missing: {page}"
+    );
+}
+
+#[tokio::test]
+async fn overview_refreshes_itself_every_10_seconds() {
+    let h = harness();
+    let (_, page) = get(&h.app, "/").await;
+    assert!(
+        page.contains(r#"<meta http-equiv="refresh" content="10">"#),
+        "{page}"
+    );
+}

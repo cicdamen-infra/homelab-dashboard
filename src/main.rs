@@ -1,3 +1,63 @@
-fn main() {
-    println!("Hello, homelab!");
+//! Homelab dashboard server. Configured by environment variables:
+//!
+//! - `HD_LISTEN`: address to serve on (default `0.0.0.0:8080`)
+//! - `HD_HOST_ROOT`: where the host's root filesystem is visible, read-only; `proc/` is read under it (default `/`)
+//! - `HD_DB_PATH`: the SQLite file for history (default `/data/dashboard.sqlite`)
+
+use std::env;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use homelab_dashboard::App;
+use homelab_dashboard::clock::SystemClock;
+use homelab_dashboard::sources::{ProcMachineSource, Sources};
+use homelab_dashboard::store::Store;
+
+fn setting(name: &str, default: &str) -> String {
+    env::var(name).unwrap_or_else(|_| default.to_string())
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let listen = setting("HD_LISTEN", "0.0.0.0:8080");
+    let host_root = PathBuf::from(setting("HD_HOST_ROOT", "/"));
+    let db_path = PathBuf::from(setting("HD_DB_PATH", "/data/dashboard.sqlite"));
+
+    let store =
+        Store::open(&db_path).map_err(|e| format!("cannot open {}: {e}", db_path.display()))?;
+    let sources = Sources {
+        machine: Arc::new(ProcMachineSource::new(&host_root)),
+    };
+    let app = App::new(sources, store, Arc::new(SystemClock));
+
+    tokio::spawn(app.clone().run_collector());
+
+    let listener = tokio::net::TcpListener::bind(&listen).await?;
+    eprintln!(
+        "homelab-dashboard listening on {listen}, host root {}, history in {}",
+        host_root.display(),
+        db_path.display()
+    );
+    axum::serve(listener, app.router())
+        .with_graceful_shutdown(shutdown())
+        .await?;
+    Ok(())
+}
+
+/// Resolve on SIGTERM (Kubernetes stopping the Pod) or Ctrl-C.
+async fn shutdown() {
+    let ctrl_c = async { tokio::signal::ctrl_c().await.ok() };
+    #[cfg(unix)]
+    let term = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("install SIGTERM handler")
+            .recv()
+            .await
+    };
+    #[cfg(not(unix))]
+    let term = std::future::pending::<Option<()>>();
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = term => {},
+    }
 }
