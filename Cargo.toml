@@ -5,11 +5,13 @@ edition = "2024"
 
 [dependencies]
 axum = "0.8"
-jiff = "1.1.1"
+jiff = { version = "1.1.1", features = ["serde"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "time", "signal"] }
 
 [dev-dependencies]
 http-body-util = "0.1.5"
+serde_json = "1.0.157"
 tempfile = "3.27.0"
 tower = { version = "0.5.3", features = ["util"] }

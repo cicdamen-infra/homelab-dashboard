@@ -84,3 +84,22 @@ pub async fn get(app: &Dashboard, path: &str) -> (StatusCode, String) {
     let body = response.into_body().collect().await.unwrap().to_bytes();
     (status, String::from_utf8(body.to_vec()).unwrap())
 }
+
+/// GET a JSON endpoint; the body is parsed only when the status is 200.
+pub async fn get_json(app: &Dashboard, path: &str) -> (StatusCode, serde_json::Value) {
+    let (status, body) = get(app, path).await;
+    let json = if status == StatusCode::OK {
+        serde_json::from_str(&body).unwrap_or_else(|e| panic!("not JSON ({e}): {body}"))
+    } else {
+        serde_json::Value::Null
+    };
+    (status, json)
+}
+
+/// Collect one round with the Machine's CPU at `cpu_percent`, then move the clock on by `then`.
+pub async fn collect_cpu(h: &Harness, cpu_percent: f64, then: jiff::SignedDuration) {
+    h.machine
+        .set(Ok(reading(Some(cpu_percent), 11 * GIB, 7 * GIB)));
+    h.app.collect_once().await;
+    h.clock.advance(then);
+}

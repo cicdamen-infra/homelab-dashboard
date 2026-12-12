@@ -1,6 +1,7 @@
 //! Homelab dashboard: a read-only status page for the homelab. See `GLOSSARY.md` for the terms used here.
 
 pub mod clock;
+pub mod series;
 pub mod sources;
 pub mod store;
 mod web;
@@ -46,7 +47,8 @@ impl Dashboard {
         }
     }
 
-    /// One collector round: ask every Source for readings and store them. A round whose readings can't be stored is
+    /// One collector round: ask every Source for readings and store them, then run the history job (averaging and
+    /// cleanup), so history follows the clock without a timer of its own. A round whose readings can't be stored is
     /// reported and skipped; it doesn't count as finished, so the health endpoint notices if that keeps happening.
     pub async fn collect_once(&self) {
         let shared = self.shared.clone();
@@ -77,11 +79,13 @@ impl Shared {
         let at = self.clock.now();
         match self.sources.machine.read() {
             Ok(reading) => {
-                self.store.record_machine(at, &reading)?;
+                self.store
+                    .record(MACHINE, at, &series::machine_series(&reading))?;
                 self.store.record_source_status(MACHINE, at, None)?;
             }
             Err(e) => self.store.record_source_status(MACHINE, at, Some(&e.0))?,
         }
+        self.store.average_and_clean_up(self.clock.now())?;
         *self.last_round.lock().unwrap() = Some(self.clock.now());
         Ok(())
     }
