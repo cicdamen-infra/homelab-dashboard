@@ -133,7 +133,9 @@ const STYLE: &str = "\
     .sparkline{margin:0;flex:1 1 14rem;max-width:22rem}\
     .sparkline figcaption{display:flex;justify-content:space-between;font-size:.85rem}\
     .sparkline .chart{height:48px}\
-    .unavailable{color:#b91c1c}";
+    .unavailable{color:#b91c1c}\
+    .level-amber{color:#b45309;font-weight:600}\
+    .level-red{color:#b91c1c;font-weight:700}";
 
 /// Draws every `.sparkline .chart` on the page from the series its `data-src` points at, over the window between
 /// its `data-from` and `data-to`. Percent series use a fixed 0–100 scale so a quiet CPU looks quiet.
@@ -173,7 +175,10 @@ fn sparkline(
     (from, to): (Timestamp, Timestamp),
 ) -> String {
     let value = latest.and_then(|round| round.value(&series.metric));
-    let level = Level::Normal;
+    let level = match (series.threshold, value) {
+        (Some(threshold), Some(v)) => threshold.level(v),
+        _ => Level::Normal,
+    };
     let shown = value.map_or(NO_VALUE.to_string(), |v| series.unit.format(v));
     let src = format!(
         "/api/series/{subject}/{}?from={from}&to={to}&step=60",

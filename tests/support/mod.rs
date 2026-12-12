@@ -98,9 +98,9 @@ pub fn temperature(package_celsius: f64) -> CpuTemperature {
 
 pub fn power() -> PowerEstimate {
     PowerEstimate {
-        package_watts: Some(6.25),
+        package_watts: Some(6.4),
         core_watts: Some(3.5),
-        uncore_watts: Some(1.75),
+        uncore_watts: Some(1.8),
     }
 }
 

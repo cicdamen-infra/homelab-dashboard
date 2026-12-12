@@ -3,13 +3,16 @@
 //!
 //! To add a Series of the Machine: add a field to [`MachineReading`] (and its parsing in the Machine source), then
 //! push one [`SeriesReading`] for it in [`machine_series`]. That is the only place a Machine Series is named
-//! (its metric), labelled, put in a section and given a unit.
+//! (its metric), labelled, put in a section and given a unit, and, with [`SeriesReading::with_threshold`], given the
+//! [`Threshold`] past which the overview shows it amber or red. A part of the Machine that can fail on its own (so its
+//! section shows "unavailable" while the rest renders) is listed in [`machine_section_errors`].
 
 use std::fmt::Write;
 
 use serde::Serialize;
 
-use crate::sources::MachineReading;
+use crate::level::Threshold;
+use crate::sources::{MachineReading, SourceError};
 
 /// One reading of a Series: its value at one moment, with how to show it.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +26,8 @@ pub struct SeriesReading {
     pub label: String,
     pub unit: Unit,
     pub value: f64,
+    /// Where the value turns amber and red, if it ever does.
+    pub threshold: Option<Threshold>,
 }
 
 impl SeriesReading {
@@ -39,6 +44,15 @@ impl SeriesReading {
             label: label.into(),
             unit,
             value,
+            threshold: None,
+        }
+    }
+
+    /// The same reading, coloured amber or red past `threshold`.
+    pub fn with_threshold(self, threshold: Threshold) -> Self {
+        Self {
+            threshold: Some(threshold),
+            ..self
         }
     }
 }
@@ -218,6 +232,7 @@ pub fn machine_series(reading: &MachineReading) -> Vec<SeriesReading> {
     let mut push = |section, metric: String, label: String, unit, value| {
         series.push(SeriesReading::new(section, metric, label, unit, value));
     };
+
     let usage = &reading.usage;
 
     if let Some(cpu) = reading.cpu_percent {
@@ -324,5 +339,66 @@ pub fn machine_series(reading: &MachineReading) -> Vec<SeriesReading> {
             );
         }
     }
+
+    if let Ok(power) = &reading.power {
+        for (part, watts) in [
+            ("package", power.package_watts),
+            ("core", power.core_watts),
+            ("uncore", power.uncore_watts),
+        ] {
+            if let Some(watts) = watts {
+                push(
+                    Section::PowerEstimate,
+                    format!("power_{part}_watts"),
+                    capitalise(part),
+                    Unit::Watts,
+                    watts,
+                );
+            }
+        }
+    }
+
+    if let Ok(temperature) = &reading.temperature {
+        let sensors = std::iter::once((
+            "package".to_string(),
+            "CPU package",
+            temperature.package_celsius,
+        ))
+        .chain(temperature.cores.iter().map(|core| {
+            (
+                metric_key_part(&core.label),
+                core.label.as_str(),
+                core.celsius,
+            )
+        }));
+        for (key, label, celsius) in sensors {
+            series.push(
+                SeriesReading::new(
+                    Section::Temperature,
+                    format!("cpu_temperature_{key}_celsius"),
+                    label,
+                    Unit::Celsius,
+                    celsius,
+                )
+                .with_threshold(Threshold::CpuTemperature),
+            );
+        }
+    }
     series
+}
+
+/// The parts of the Machine that fail on their own while the rest of the reading succeeds, with why each failed
+/// this round (`None` when it was read). The collector records these as the sections' statuses.
+pub fn machine_section_errors(reading: &MachineReading) -> [(Section, Option<&SourceError>); 2] {
+    [
+        (Section::Temperature, reading.temperature.as_ref().err()),
+        (Section::PowerEstimate, reading.power.as_ref().err()),
+    ]
+}
+
+fn capitalise(word: &str) -> String {
+    let mut chars = word.chars();
+    chars.next().map_or(String::new(), |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }

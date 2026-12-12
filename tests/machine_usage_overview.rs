@@ -147,10 +147,17 @@ async fn values_a_round_lacks_are_left_out() {
 
     let (_, page) = get(&h.app, "/").await;
 
-    for label in ["Core 0", "sda read", "br0 in"] {
-        assert!(sparkline(&page, label).is_none(), "{label} shown: {page}");
+    for metric in [
+        "cpu0_percent",
+        "disk_sda_read_bytes_per_second",
+        "net_br0_in_bytes_per_second",
+    ] {
+        assert!(
+            !page.contains(&format!("/api/series/machine/{metric}?")),
+            "{metric} shown: {page}"
+        );
+        let (status, _) = get_json(&h.app, &format!("/api/series/machine/{metric}")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{metric}");
     }
-    let (status, _) = get_json(&h.app, "/api/series/machine/cpu0_percent").await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(sparkline(&page, "Uptime").is_some(), "{page}");
 }
