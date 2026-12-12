@@ -46,5 +46,3 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.description=Read-only status dashboard for the homelab
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
