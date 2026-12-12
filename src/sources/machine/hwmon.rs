@@ -47,24 +47,35 @@ pub(super) fn read_cpu_temperature(root: &Path) -> Result<CpuTemperature, Source
                 entry.path().display()
             ))
         })?;
-        sensors.push((index, label, millidegrees / 1000.0));
+        sensors.push(Sensor {
+            index,
+            label,
+            celsius: millidegrees / 1000.0,
+        });
     }
-    sensors.sort_by_key(|(index, _, _)| *index);
+    sensors.sort_by_key(|sensor| sensor.index);
 
     let package_celsius = sensors
         .iter()
-        .find(|(_, label, _)| label.starts_with("Package id"))
-        .map(|(_, _, celsius)| *celsius)
+        .find(|sensor| sensor.label.starts_with("Package id"))
+        .map(|sensor| sensor.celsius)
         .ok_or_else(|| SourceError(format!("no package temperature in {}", dir.display())))?;
     let cores = sensors
         .into_iter()
-        .filter(|(_, label, _)| label.starts_with("Core "))
-        .map(|(_, label, celsius)| CoreTemperature { label, celsius })
+        .filter(|sensor| sensor.label.starts_with("Core "))
+        .map(|Sensor { label, celsius, .. }| CoreTemperature { label, celsius })
         .collect();
     Ok(CpuTemperature {
         package_celsius,
         cores,
     })
+}
+
+/// One `tempK_*` sensor of the hwmon, with its number K.
+struct Sensor {
+    index: u32,
+    label: String,
+    celsius: f64,
 }
 
 /// The hwmon folder whose `name` is `coretemp`.
