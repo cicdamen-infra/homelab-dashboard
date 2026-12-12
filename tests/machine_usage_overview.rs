@@ -11,9 +11,9 @@ const USAGE: [(&str, &str, &str, &str); 17] = [
     ("CPU", "Core 1", "22.0%", "cpu1_percent"),
     ("CPU", "Core 2", "33.0%", "cpu2_percent"),
     ("CPU", "Core 3", "44.0%", "cpu3_percent"),
-    ("CPU", "Load 1 min", "0.42", "load_average_1m"),
-    ("CPU", "Load 5 min", "0.73", "load_average_5m"),
-    ("CPU", "Load 15 min", "1.05", "load_average_15m"),
+    ("CPU", "Load average 1 min", "0.42", "load_average_1m"),
+    ("CPU", "Load average 5 min", "0.73", "load_average_5m"),
+    ("CPU", "Load average 15 min", "1.05", "load_average_15m"),
     ("CPU", "Uptime", "3d 4h 5m", "uptime_seconds"),
     ("Memory and swap", "Swap used", "0.5 GiB", "swap_used_bytes"),
     (
@@ -47,13 +47,13 @@ const USAGE: [(&str, &str, &str, &str); 17] = [
         "net_tailscale0_out_bytes_per_second",
     ),
     (
-        "Disk",
+        "Disk I/O",
         "sda read",
         "3.0 MiB/s",
         "disk_sda_read_bytes_per_second",
     ),
     (
-        "Disk",
+        "Disk I/O",
         "sda write",
         "768.0 KiB/s",
         "disk_sda_write_bytes_per_second",
@@ -69,24 +69,8 @@ async fn every_usage_value_shows_in_its_section_with_a_sparkline_and_a_json_seri
     let (status, page) = get(&h.app, "/").await;
     assert_eq!(status, StatusCode::OK);
 
-    for (heading, label, value, metric) in USAGE {
-        let section =
-            section(&page, heading).unwrap_or_else(|| panic!("no {heading} section: {page}"));
-        let shown = sparkline(section, label)
-            .unwrap_or_else(|| panic!("no sparkline {label:?} in {heading}: {section}"));
-        assert_eq!(shown.value, value, "{label}");
-        assert!(
-            shown
-                .src
-                .starts_with(&format!("/api/series/machine/{metric}?")),
-            "{label}: {}",
-            shown.src
-        );
-
-        let (status, series) = get_json(&h.app, &shown.src).await;
-        assert_eq!(status, StatusCode::OK, "{metric}");
-        assert_eq!(series["label"], label, "{metric}");
-        assert_eq!(series["v"].as_array().unwrap().len(), 1, "{metric}");
+    for expected in USAGE {
+        assert_machine_series_shown(&h.app, &page, expected).await;
     }
 }
 

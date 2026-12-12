@@ -18,7 +18,8 @@ async fn overview_with_package_at(package_celsius: f64) -> String {
 }
 
 #[tokio::test]
-async fn temperatures_and_power_show_in_their_sections_with_sparklines_and_json_series() {
+async fn temperatures_and_the_power_estimate_show_in_their_sections_with_sparklines_and_json_series()
+ {
     let h = harness();
     h.app.collect_once().await;
     let (_, page) = get(&h.app, "/").await;
@@ -68,22 +69,9 @@ async fn temperatures_and_power_show_in_their_sections_with_sparklines_and_json_
         ),
     ];
     for (heading, label, value, metric, unit) in expected {
-        let section =
-            section(&page, heading).unwrap_or_else(|| panic!("no {heading} section: {page}"));
-        let shown = sparkline(section, label)
-            .unwrap_or_else(|| panic!("no sparkline {label:?} in {heading}: {section}"));
-        assert_eq!(shown.value, value, "{label}");
-        assert!(
-            shown
-                .src
-                .starts_with(&format!("/api/series/machine/{metric}?")),
-            "{label}: {}",
-            shown.src
-        );
-        let (status, series) = get_json(&h.app, &shown.src).await;
-        assert_eq!(status, StatusCode::OK, "{metric}");
+        let series =
+            assert_machine_series_shown(&h.app, &page, (heading, label, value, metric)).await;
         assert_eq!(series["unit"], unit, "{metric}");
-        assert_eq!(series["v"].as_array().unwrap().len(), 1, "{metric}");
     }
 }
 
@@ -155,7 +143,7 @@ async fn values_without_thresholds_are_normal() {
 }
 
 #[tokio::test]
-async fn unreadable_power_shows_unavailable_only_for_the_power_estimate() {
+async fn an_unreadable_power_estimate_shows_unavailable_only_for_the_power_estimate() {
     let h = harness();
     let mut reading = reading(Some(10.0), 11 * GIB, 7 * GIB);
     reading.power = Err(SourceError(
@@ -178,8 +166,13 @@ async fn unreadable_power_shows_unavailable_only_for_the_power_estimate() {
         1,
         "more than the Power Estimate unavailable: {page}"
     );
-    assert_eq!(sparkline(&page, "CPU package").unwrap().value, "52.0 °C");
-    assert_eq!(sparkline(&page, "Core 0").unwrap().value, "11.0%");
+    let temperatures = section(&page, "Temperature").unwrap();
+    assert_eq!(
+        sparkline(temperatures, "CPU package").unwrap().value,
+        "52.0 °C"
+    );
+    let cpu = section(&page, "CPU").unwrap();
+    assert_eq!(sparkline(cpu, "Core 0").unwrap().value, "11.0%");
     assert_eq!(sparkline(&page, "br0 in").unwrap().value, "1.5 MiB/s");
 }
 

@@ -74,6 +74,16 @@ pub enum Unit {
 }
 
 impl Unit {
+    const ALL: [Unit; 7] = [
+        Unit::Percent,
+        Unit::Bytes,
+        Unit::BytesPerSecond,
+        Unit::Number,
+        Unit::Seconds,
+        Unit::Celsius,
+        Unit::Watts,
+    ];
+
     /// The unit's key in the store, the same as its name in the JSON API.
     pub(crate) fn key(self) -> &'static str {
         match self {
@@ -88,16 +98,7 @@ impl Unit {
     }
 
     pub(crate) fn from_key(key: &str) -> Option<Self> {
-        match key {
-            "percent" => Some(Unit::Percent),
-            "bytes" => Some(Unit::Bytes),
-            "bytes_per_second" => Some(Unit::BytesPerSecond),
-            "number" => Some(Unit::Number),
-            "seconds" => Some(Unit::Seconds),
-            "celsius" => Some(Unit::Celsius),
-            "watts" => Some(Unit::Watts),
-            _ => None,
-        }
+        Unit::ALL.into_iter().find(|u| u.key() == key)
     }
 
     /// A value as the owner reads it, such as `37.5%`, `4.0 GiB`, `1.5 MiB/s`, `3d 4h 5m`, `52.0 °C` or `6.3 W`.
@@ -193,13 +194,23 @@ impl Section {
         Section::ALL.into_iter().find(|s| s.key() == key)
     }
 
+    /// What the owner must know to read the section right, shown under its heading.
+    pub fn note(self) -> Option<&'static str> {
+        match self {
+            Section::PowerEstimate => {
+                Some("Estimate of the CPU package from its own RAPL counters, not wall power.")
+            }
+            _ => None,
+        }
+    }
+
     /// The section's heading.
     pub fn title(self) -> &'static str {
         match self {
             Section::Cpu => "CPU",
             Section::MemoryAndSwap => "Memory and swap",
             Section::Network => "Network",
-            Section::Disk => "Disk",
+            Section::Disk => "Disk I/O",
             Section::Temperature => "Temperature",
             Section::PowerEstimate => "Power Estimate",
             Section::Other => "Other",
@@ -232,6 +243,10 @@ pub fn machine_series(reading: &MachineReading) -> Vec<SeriesReading> {
     let mut push = |section, metric: String, label: String, unit, value| {
         series.push(SeriesReading::new(section, metric, label, unit, value));
     };
+    let cpu_temperature = |metric: String, label: &str, celsius| {
+        SeriesReading::new(Section::Temperature, metric, label, Unit::Celsius, celsius)
+            .with_threshold(Threshold::CpuTemperature)
+    };
 
     let usage = &reading.usage;
 
@@ -258,7 +273,7 @@ pub fn machine_series(reading: &MachineReading) -> Vec<SeriesReading> {
             push(
                 Section::Cpu,
                 format!("load_average_{minutes}m"),
-                format!("Load {minutes} min"),
+                format!("Load average {minutes} min"),
                 Unit::Number,
                 value,
             );
@@ -359,29 +374,17 @@ pub fn machine_series(reading: &MachineReading) -> Vec<SeriesReading> {
     }
 
     if let Ok(temperature) = &reading.temperature {
-        let sensors = std::iter::once((
-            "package".to_string(),
+        series.push(cpu_temperature(
+            "cpu_temperature_package_celsius".into(),
             "CPU package",
             temperature.package_celsius,
-        ))
-        .chain(temperature.cores.iter().map(|core| {
-            (
-                metric_key_part(&core.label),
-                core.label.as_str(),
+        ));
+        for core in &temperature.cores {
+            series.push(cpu_temperature(
+                format!("cpu_temperature_{}_celsius", metric_key_part(&core.label)),
+                &core.label,
                 core.celsius,
-            )
-        }));
-        for (key, label, celsius) in sensors {
-            series.push(
-                SeriesReading::new(
-                    Section::Temperature,
-                    format!("cpu_temperature_{key}_celsius"),
-                    label,
-                    Unit::Celsius,
-                    celsius,
-                )
-                .with_threshold(Threshold::CpuTemperature),
-            );
+            ));
         }
     }
     series

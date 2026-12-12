@@ -198,19 +198,19 @@ fn sparkline(
 
 /// The sections of `subject`'s card, in [`Section::ALL`] order: each with the sparklines of its series over the 24
 /// hours up to now, and "unavailable" with the reason when that section failed on its own in the latest round
-/// (see [`section_source`]). A section with neither is left out. `parts_answered` is false when the whole Source
-/// failed, which the card already says; the sections' own reasons would be from an older round.
+/// (see [`section_source`]). A section with neither is left out. `whole_source_answered` is false when the whole
+/// Source failed, which the card already says; the sections' own reasons would be from an older round.
 fn sections(
     shared: &Shared,
     subject: &str,
     latest: Option<&Round>,
-    parts_answered: bool,
+    whole_source_answered: bool,
 ) -> String {
     let window = sparkline_window(shared);
     let series = shared.store.series_of(subject).unwrap();
     let mut out = String::new();
     for section in Section::ALL {
-        let error = if parts_answered {
+        let error = if whole_source_answered {
             shared
                 .store
                 .source_error(&section_source(subject, section))
@@ -227,7 +227,7 @@ fn sections(
             section.key(),
             section.title()
         ));
-        if let Some(note) = section_note(section) {
+        if let Some(note) = section.note() {
             out.push_str(&format!("<p class=\"note\">{note}</p>"));
         }
         if let Some(reason) = error {
@@ -238,22 +238,12 @@ fn sections(
             ));
         }
         out.push_str("<div class=\"sparklines\">");
-        for s in in_section {
-            out.push_str(&sparkline(subject, s, latest, window));
+        for series in in_section {
+            out.push_str(&sparkline(subject, series, latest, window));
         }
         out.push_str("</div></section>");
     }
     out
-}
-
-/// What the owner must know to read a section right.
-fn section_note(section: Section) -> Option<&'static str> {
-    match section {
-        Section::PowerEstimate => {
-            Some("Estimate of the CPU package from its own RAPL counters, not wall power.")
-        }
-        _ => None,
-    }
 }
 
 fn machine_card(shared: &Shared) -> String {

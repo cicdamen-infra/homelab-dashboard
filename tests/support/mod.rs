@@ -204,6 +204,31 @@ pub fn sparkline(page: &str, label: &str) -> Option<Sparkline> {
     })
 }
 
+/// Check that `label` shows `value` in the section headed `heading` of `page`, with a sparkline whose data is the
+/// Machine Series `metric`, served by the JSON API with one point. Returns that Series as served.
+pub async fn assert_machine_series_shown(
+    app: &Dashboard,
+    page: &str,
+    (heading, label, value, metric): (&str, &str, &str, &str),
+) -> serde_json::Value {
+    let section = section(page, heading).unwrap_or_else(|| panic!("no {heading} section: {page}"));
+    let shown = sparkline(section, label)
+        .unwrap_or_else(|| panic!("no sparkline {label:?} in {heading}: {section}"));
+    assert_eq!(shown.value, value, "{label}");
+    assert!(
+        shown
+            .src
+            .starts_with(&format!("/api/series/machine/{metric}?")),
+        "{label}: {}",
+        shown.src
+    );
+    let (status, series) = get_json(app, &shown.src).await;
+    assert_eq!(status, StatusCode::OK, "{metric}");
+    assert_eq!(series["label"], label, "{metric}");
+    assert_eq!(series["v"].as_array().unwrap().len(), 1, "{metric}");
+    series
+}
+
 /// The section of `page` headed `heading`: everything up to the next section.
 pub fn section<'a>(page: &'a str, heading: &str) -> Option<&'a str> {
     let start = page.find(&format!(">{heading}</h3>"))?;
