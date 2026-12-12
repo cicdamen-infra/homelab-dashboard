@@ -5,7 +5,10 @@ mod machine;
 use std::fmt;
 use std::sync::Arc;
 
-pub use machine::ProcMachineSource;
+pub use machine::{
+    DiskThroughput, LoadAverage, NetworkInterface, NetworkThroughput, ProcMachineSource, Swap,
+    UsageDetail,
+};
 
 /// Why a Source could not produce a reading this round.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +41,8 @@ pub struct MachineReading {
     /// CPU busy %, across all cores. `None` on the first read, which has nothing to compare with.
     pub cpu_percent: Option<f64>,
     pub memory: Memory,
+    /// Everything else about the Machine's Usage: per-core CPU, load, swap, uptime, network and disk.
+    pub usage: UsageDetail,
 }
 
 /// Reads the Machine: `/proc` and `/sys` of the host.

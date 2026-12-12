@@ -37,6 +37,7 @@ pub fn reading(cpu_percent: Option<f64>, total: u64, available: u64) -> MachineR
             total_bytes: total,
             available_bytes: available,
         },
+        usage: Default::default(),
     }
 }
 

@@ -85,6 +85,7 @@ impl Store {
                 available_bytes: self.value_at(MACHINE, MEMORY_AVAILABLE, at)?.unwrap_or(0.0)
                     as u64,
             },
+            usage: Default::default(),
         };
         Ok(Some((at, reading)))
     }

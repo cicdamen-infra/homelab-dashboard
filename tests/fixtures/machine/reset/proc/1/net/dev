@@ -1,0 +1,10 @@
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 5777777 1000 0 0 0 0 0 0 5777777 1000 0 0 0 0 0 0
+   br0: 1000 1000 0 0 0 0 0 0 2000 1000 0 0 0 0 0 0
+veth1a2b3c: 1000777777 1000 0 0 0 0 0 0 2000777777 1000 0 0 0 0 0 0
+flannel.1: 7777777 1000 0 0 0 0 0 0 7777777 1000 0 0 0 0 0 0
+  cni0: 8777777 1000 0 0 0 0 0 0 8777777 1000 0 0 0 0 0 0
+docker0: 0 1000 0 0 0 0 0 0 0 1000 0 0 0 0 0 0
+virbr0: 786777 1000 0 0 0 0 0 0 786777 1000 0 0 0 0 0 0
+tailscale0: 51000000 1000 0 0 0 0 0 0 10200000 1000 0 0 0 0 0 0

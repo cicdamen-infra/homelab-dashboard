@@ -1,8 +1,16 @@
+mod disk;
+mod net;
+mod usage;
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use super::{MachineReading, MachineSource, Memory, SourceError};
+
+pub use disk::DiskThroughput;
+pub use net::{NetworkInterface, NetworkThroughput};
+pub use usage::{LoadAverage, Swap, UsageDetail};
 
 /// The real Machine source: reads `proc/` under a root folder (`/` in production, the host's `/proc` mounted
 /// read-only; a fixture folder in tests).
@@ -10,6 +18,8 @@ pub struct ProcMachineSource {
     root: PathBuf,
     /// CPU counters from the previous read, to compute busy % from the difference.
     previous_cpu: Mutex<Option<CpuTimes>>,
+    /// Counters from the previous read for the full Usage: per-core CPU, network and disk.
+    previous_usage: Mutex<Option<usage::Counters>>,
 }
 
 impl ProcMachineSource {
@@ -17,6 +27,7 @@ impl ProcMachineSource {
         Self {
             root: root.into(),
             previous_cpu: Mutex::new(None),
+            previous_usage: Mutex::new(None),
         }
     }
 
@@ -29,8 +40,11 @@ impl ProcMachineSource {
 
 impl MachineSource for ProcMachineSource {
     fn read(&self) -> Result<MachineReading, SourceError> {
-        let memory = parse_meminfo(&self.read_proc("meminfo")?)?;
-        let now = parse_cpu_times(&self.read_proc("stat")?)?;
+        let meminfo = self.read_proc("meminfo")?;
+        let memory = parse_meminfo(&meminfo)?;
+        let stat = self.read_proc("stat")?;
+        let now = parse_cpu_times(&stat)?;
+        let usage = self.read_usage(&stat, &meminfo);
 
         let mut previous = self.previous_cpu.lock().unwrap();
         let cpu_percent = previous.and_then(|before| now.busy_percent_since(before));
@@ -39,6 +53,7 @@ impl MachineSource for ProcMachineSource {
         Ok(MachineReading {
             cpu_percent,
             memory,
+            usage,
         })
     }
 }
@@ -67,6 +82,11 @@ fn parse_cpu_times(stat: &str) -> Result<CpuTimes, SourceError> {
         .lines()
         .find(|l| l.split_whitespace().next() == Some("cpu"))
         .ok_or_else(|| SourceError("no aggregate cpu line in /proc/stat".into()))?;
+    parse_cpu_line(line)
+}
+
+/// Jiffies from one `cpu` or `cpuN` line of `/proc/stat`.
+fn parse_cpu_line(line: &str) -> Result<CpuTimes, SourceError> {
     let fields: Vec<u64> = line
         .split_whitespace()
         .skip(1)
