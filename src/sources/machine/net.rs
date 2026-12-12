@@ -18,14 +18,14 @@ pub struct NetworkThroughput {
 }
 
 /// Prefixes of virtual interfaces: container, overlay and VM plumbing whose traffic is already counted on a real one.
-const VIRTUAL: [&str; 5] = ["veth", "flannel", "cni", "docker0", "virbr"];
+const VIRTUAL_PREFIXES: [&str; 5] = ["veth", "flannel", "cni", "docker0", "virbr"];
 
 /// Byte counters of one interface.
 #[derive(Clone, Debug)]
 pub(super) struct InterfaceCounters {
     name: String,
-    received: u64,
-    sent: u64,
+    bytes_in: u64,
+    bytes_out: u64,
 }
 
 /// The real interfaces in `/proc/<pid>/net/dev`, skipping loopback and virtual ones.
@@ -35,15 +35,15 @@ pub(super) fn parse_net_dev(net_dev: &str) -> Vec<InterfaceCounters> {
         .filter_map(|line| {
             let (name, counters) = line.split_once(':')?;
             let name = name.trim();
-            if name == "lo" || VIRTUAL.iter().any(|v| name.starts_with(v)) {
+            if name == "lo" || VIRTUAL_PREFIXES.iter().any(|v| name.starts_with(v)) {
                 return None;
             }
             // Receive bytes is the first field, transmit bytes the ninth.
             let fields: Vec<&str> = counters.split_whitespace().collect();
             Some(InterfaceCounters {
                 name: name.to_owned(),
-                received: fields.first()?.parse().ok()?,
-                sent: fields.get(8)?.parse().ok()?,
+                bytes_in: fields.first()?.parse().ok()?,
+                bytes_out: fields.get(8)?.parse().ok()?,
             })
         })
         .collect()
@@ -63,8 +63,8 @@ pub(super) fn throughput(
                 .zip(elapsed_seconds)
                 .and_then(|(before, seconds)| {
                     Some(NetworkThroughput {
-                        in_bytes_per_second: per_second(before.received, now.received, seconds)?,
-                        out_bytes_per_second: per_second(before.sent, now.sent, seconds)?,
+                        in_bytes_per_second: per_second(before.bytes_in, now.bytes_in, seconds)?,
+                        out_bytes_per_second: per_second(before.bytes_out, now.bytes_out, seconds)?,
                     })
                 });
             NetworkInterface {

@@ -41,7 +41,7 @@ pub struct MachineReading {
     /// CPU busy %, across all cores. `None` on the first read, which has nothing to compare with.
     pub cpu_percent: Option<f64>,
     pub memory: Memory,
-    /// Everything else about the Machine's Usage: per-core CPU, load, swap, uptime, network and disk.
+    /// Everything else about the Machine's Usage: per-core CPU, load average, swap, uptime, network and disk I/O.
     pub usage: UsageDetail,
 }
 

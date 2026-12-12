@@ -106,15 +106,19 @@ fn parse_cpu_line(line: &str) -> Result<CpuTimes, SourceError> {
 
 fn parse_meminfo(meminfo: &str) -> Result<Memory, SourceError> {
     let kib = |key: &str| {
-        meminfo
-            .lines()
-            .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
-            .and_then(|rest| rest.trim().strip_suffix("kB")?.trim().parse::<u64>().ok())
-            .map(|kib| kib * 1024)
-            .ok_or_else(|| SourceError(format!("no {key} in /proc/meminfo")))
+        meminfo_bytes(meminfo, key).ok_or_else(|| SourceError(format!("no {key} in /proc/meminfo")))
     };
     Ok(Memory {
         total_bytes: kib("MemTotal")?,
         available_bytes: kib("MemAvailable")?,
     })
+}
+
+/// The value of `key` in `/proc/meminfo`, which counts in kB (KiB), in bytes.
+fn meminfo_bytes(meminfo: &str, key: &str) -> Option<u64> {
+    meminfo
+        .lines()
+        .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
+        .and_then(|rest| rest.trim().strip_suffix("kB")?.trim().parse::<u64>().ok())
+        .map(|kib| kib * 1024)
 }

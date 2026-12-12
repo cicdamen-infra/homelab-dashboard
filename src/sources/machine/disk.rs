@@ -37,12 +37,13 @@ pub(super) fn parse_diskstats(diskstats: &str) -> Option<DiskCounters> {
     })
 }
 
-/// Throughput between two reads `elapsed_seconds` apart.
+/// Throughput between two reads `elapsed_seconds` apart. `None` when either read or the elapsed time is missing.
 pub(super) fn throughput(
-    before: DiskCounters,
-    now: DiskCounters,
-    elapsed_seconds: f64,
+    before: Option<DiskCounters>,
+    now: Option<DiskCounters>,
+    elapsed_seconds: Option<f64>,
 ) -> Option<DiskThroughput> {
+    let (before, now, elapsed_seconds) = (before?, now?, elapsed_seconds?);
     let bytes = |sectors: u64| sectors.checked_mul(SECTOR_BYTES);
     Some(DiskThroughput {
         read_bytes_per_second: per_second(

@@ -6,7 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use homelab_dashboard::sources::{MachineReading, MachineSource, ProcMachineSource};
+use homelab_dashboard::sources::{
+    MachineReading, MachineSource, NetworkInterface, ProcMachineSource,
+};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -135,6 +137,15 @@ fn interface_names(reading: &MachineReading) -> Vec<&str> {
         .collect()
 }
 
+fn br0_and_tailscale0(reading: &MachineReading) -> [&NetworkInterface; 2] {
+    match &reading.usage.network[..] {
+        [br0, tailscale0] if br0.name == "br0" && tailscale0.name == "tailscale0" => {
+            [br0, tailscale0]
+        }
+        other => panic!("expected br0 and tailscale0, got {other:?}"),
+    }
+}
+
 #[test]
 fn network_is_the_hosts_read_through_process_1_not_the_containers_own() {
     let reading = read_once("before");
@@ -162,12 +173,7 @@ fn first_read_lists_interfaces_without_throughput() {
 fn network_throughput_is_the_byte_difference_over_the_uptime_between_two_reads() {
     let reading = read_twice("before", "after");
 
-    let [br0, tailscale0] = &reading.usage.network[..] else {
-        panic!(
-            "expected br0 and tailscale0, got {:?}",
-            reading.usage.network
-        );
-    };
+    let [br0, tailscale0] = br0_and_tailscale0(&reading);
     let br0 = br0.throughput.expect("br0 throughput");
     assert_close(br0.in_bytes_per_second, 1_000_000.0);
     assert_close(br0.out_bytes_per_second, 500_000.0);
@@ -180,7 +186,7 @@ fn network_throughput_is_the_byte_difference_over_the_uptime_between_two_reads()
 fn disk_throughput_of_sda_is_the_sector_difference_in_bytes_over_the_uptime() {
     let reading = read_twice("before", "after");
 
-    let disk = reading.usage.disk.expect("sda throughput");
+    let disk = reading.usage.disk_io.expect("sda throughput");
     assert_close(disk.read_bytes_per_second, 1_048_576.0);
     assert_close(disk.write_bytes_per_second, 2_097_152.0);
 }
@@ -189,22 +195,17 @@ fn disk_throughput_of_sda_is_the_sector_difference_in_bytes_over_the_uptime() {
 fn first_read_has_no_disk_throughput() {
     let reading = read_once("before");
 
-    assert_eq!(reading.usage.disk, None);
+    assert_eq!(reading.usage.disk_io, None);
 }
 
 #[test]
 fn counters_that_go_backwards_give_no_throughput() {
     let reading = read_twice("before", "reset");
 
-    let [br0, tailscale0] = &reading.usage.network[..] else {
-        panic!(
-            "expected br0 and tailscale0, got {:?}",
-            reading.usage.network
-        );
-    };
+    let [br0, tailscale0] = br0_and_tailscale0(&reading);
     assert_eq!(br0.throughput, None);
     assert!(tailscale0.throughput.is_some());
-    assert_eq!(reading.usage.disk, None);
+    assert_eq!(reading.usage.disk_io, None);
 }
 
 #[test]
@@ -212,5 +213,5 @@ fn no_throughput_when_uptime_did_not_advance() {
     let reading = read_twice("before", "before");
 
     assert!(reading.usage.network.iter().all(|i| i.throughput.is_none()));
-    assert_eq!(reading.usage.disk, None);
+    assert_eq!(reading.usage.disk_io, None);
 }

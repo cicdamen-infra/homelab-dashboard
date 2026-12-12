@@ -1,11 +1,11 @@
 //! The Machine's full Usage beyond total CPU and memory: per-core CPU, load average, swap and uptime, plus network
-//! and disk throughput from their own modules.
+//! and disk I/O throughput from their own modules.
 
 use std::time::Duration;
 
 use super::disk::{self, DiskCounters, DiskThroughput};
 use super::net::{self, InterfaceCounters, NetworkInterface};
-use super::{CpuTimes, ProcMachineSource, parse_cpu_line};
+use super::{CpuTimes, ProcMachineSource, meminfo_bytes, parse_cpu_line};
 
 /// Everything about the Machine's Usage beyond total CPU and memory. A value whose `/proc` file is missing or can't
 /// be parsed is left out (`None`, or no interfaces) instead of failing the whole reading.
@@ -20,7 +20,7 @@ pub struct UsageDetail {
     /// Each real network interface, in `/proc/1/net/dev` order; empty if that file can't be read.
     pub network: Vec<NetworkInterface>,
     /// Read and write throughput of `sda`. `None` on the first read.
-    pub disk: Option<DiskThroughput>,
+    pub disk_io: Option<DiskThroughput>,
 }
 
 /// Average number of runnable and waiting tasks over the last 1, 5 and 15 minutes, from `/proc/loadavg`.
@@ -52,22 +52,14 @@ impl ProcMachineSource {
     /// and memory.
     pub(super) fn read_usage(&self, stat: &str, meminfo: &str) -> UsageDetail {
         let now = Counters {
-            uptime: self
-                .read_proc("uptime")
-                .ok()
-                .as_deref()
-                .and_then(parse_uptime),
+            uptime: self.read_proc_with("uptime", parse_uptime),
             cores: parse_core_times(stat),
             // Process 1's view is the host's network namespace; `/proc/net/dev` would be the container's own.
             interfaces: self
                 .read_proc("1/net/dev")
                 .map(|dev| net::parse_net_dev(&dev))
                 .unwrap_or_default(),
-            disk: self
-                .read_proc("diskstats")
-                .ok()
-                .as_deref()
-                .and_then(disk::parse_diskstats),
+            disk: self.read_proc_with("diskstats", disk::parse_diskstats),
         };
         let mut previous = self.previous_usage.lock().unwrap();
         let before = previous.as_ref();
@@ -79,11 +71,7 @@ impl ProcMachineSource {
         let usage = UsageDetail {
             per_core_cpu_percent: before
                 .and_then(|before| per_core_percent(&before.cores, &now.cores)),
-            load_average: self
-                .read_proc("loadavg")
-                .ok()
-                .as_deref()
-                .and_then(parse_loadavg),
+            load_average: self.read_proc_with("loadavg", parse_loadavg),
             swap: parse_swap(meminfo),
             uptime: now.uptime,
             network: net::throughput(
@@ -91,12 +79,17 @@ impl ProcMachineSource {
                 &now.interfaces,
                 elapsed_seconds,
             ),
-            disk: before
-                .and_then(|before| Some((before.disk?, now.disk?, elapsed_seconds?)))
-                .and_then(|(before, now, seconds)| disk::throughput(before, now, seconds)),
+            disk_io: disk::throughput(before.and_then(|b| b.disk), now.disk, elapsed_seconds),
         };
         *previous = Some(now);
         usage
+    }
+}
+
+impl ProcMachineSource {
+    /// Read and parse a `/proc` file whose value is optional: `None` when it is missing or can't be parsed.
+    fn read_proc_with<T>(&self, file: &str, parse: impl FnOnce(&str) -> Option<T>) -> Option<T> {
+        parse(&self.read_proc(file).ok()?)
     }
 }
 
@@ -136,16 +129,9 @@ fn parse_loadavg(loadavg: &str) -> Option<LoadAverage> {
 
 /// `SwapTotal` and `SwapFree` of `/proc/meminfo`.
 fn parse_swap(meminfo: &str) -> Option<Swap> {
-    let bytes = |key: &str| {
-        meminfo
-            .lines()
-            .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
-            .and_then(|rest| rest.trim().strip_suffix("kB")?.trim().parse::<u64>().ok())
-            .map(|kib| kib * 1024)
-    };
-    let total_bytes = bytes("SwapTotal")?;
+    let total_bytes = meminfo_bytes(meminfo, "SwapTotal")?;
     Some(Swap {
-        used_bytes: total_bytes.saturating_sub(bytes("SwapFree")?),
+        used_bytes: total_bytes.saturating_sub(meminfo_bytes(meminfo, "SwapFree")?),
         total_bytes,
     })
 }
