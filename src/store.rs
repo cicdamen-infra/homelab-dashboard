@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::sources::{MachineReading, Memory};
+use crate::sources::{MachineReading, Memory, SourceError};
 
 /// The subject under which the Machine's readings are stored, and the name of its Source.
 pub const MACHINE: &str = "machine";
@@ -85,6 +85,9 @@ impl Store {
                 available_bytes: self.value_at(MACHINE, MEMORY_AVAILABLE, at)?.unwrap_or(0.0)
                     as u64,
             },
+            // Placeholders until #8's wiring stores Temperature and Power Estimate.
+            temperature: Err(SourceError("not stored yet".into())),
+            power: Err(SourceError("not stored yet".into())),
         };
         Ok(Some((at, reading)))
     }

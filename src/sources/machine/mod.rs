@@ -1,15 +1,23 @@
+mod hwmon;
+mod rapl;
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use super::{MachineReading, MachineSource, Memory, SourceError};
 
-/// The real Machine source: reads `proc/` under a root folder (`/` in production, the host's `/proc` mounted
-/// read-only; a fixture folder in tests).
+pub use hwmon::{CoreTemperature, CpuTemperature};
+pub use rapl::PowerEstimate;
+
+/// The real Machine source: reads `proc/` and `sys/` under a root folder (`/` in production, the host's `/proc`
+/// and `/sys` mounted read-only; a fixture folder in tests).
 pub struct ProcMachineSource {
     root: PathBuf,
     /// CPU counters from the previous read, to compute busy % from the difference.
     previous_cpu: Mutex<Option<CpuTimes>>,
+    /// RAPL energy counters from the previous read, to compute the Power Estimate from the difference.
+    previous_energy: Mutex<Option<rapl::EnergySample>>,
 }
 
 impl ProcMachineSource {
@@ -17,6 +25,7 @@ impl ProcMachineSource {
         Self {
             root: root.into(),
             previous_cpu: Mutex::new(None),
+            previous_energy: Mutex::new(None),
         }
     }
 
@@ -39,6 +48,8 @@ impl MachineSource for ProcMachineSource {
         Ok(MachineReading {
             cpu_percent,
             memory,
+            temperature: hwmon::read_cpu_temperature(&self.root),
+            power: rapl::read_power(&self.root, &self.previous_energy),
         })
     }
 }
