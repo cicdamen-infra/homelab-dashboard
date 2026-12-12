@@ -10,8 +10,9 @@ use axum::{Json, Router};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
-use crate::series::{CPU_PERCENT, MEMORY_TOTAL_BYTES, MEMORY_USED_BYTES, Unit};
-use crate::store::{MACHINE, RAW_FOR, Round};
+use crate::level::Level;
+use crate::series::{CPU_PERCENT, MEMORY_TOTAL_BYTES, MEMORY_USED_BYTES, Section, Unit};
+use crate::store::{MACHINE, RAW_FOR, Round, SeriesInfo, section_source};
 use crate::{COLLECT_EVERY, Shared};
 
 pub(crate) fn router(shared: Arc<Shared>) -> Router {
@@ -59,8 +60,8 @@ struct SeriesResponse {
 ///   bucket's start; sparklines ask for `step=60` to stay small.
 ///
 /// Answers `{"subject", "metric", "label", "unit", "t": [ms, ...], "v": [value, ...]}`, where `t` holds Unix
-/// milliseconds, oldest first, and `unit` is `percent` or `bytes`; 404 for a Series never recorded, 400 for a bad
-/// range.
+/// milliseconds, oldest first, and `unit` is `percent`, `bytes`, `bytes_per_second`, `number`, `seconds`,
+/// `celsius` or `watts`; 404 for a Series never recorded, 400 for a bad range.
 async fn series(
     State(shared): State<Arc<Shared>>,
     Path((subject, metric)): Path<(String, String)>,
@@ -125,10 +126,14 @@ async fn overview(State(shared): State<Arc<Shared>>) -> Html<String> {
 }
 
 const STYLE: &str = "\
+    body{font-family:system-ui,sans-serif;margin:0 auto;padding:0 .75rem;max-width:72rem}\
+    .group h3{font-size:1rem;margin:1.25rem 0 .5rem;border-bottom:1px solid #e5e7eb}\
+    .group .note{font-size:.8rem;color:#6b7280;margin:0 0 .5rem}\
     .sparklines{display:flex;flex-wrap:wrap;gap:1rem;margin:0}\
-    .sparkline{margin:0;width:15rem}\
+    .sparkline{margin:0;flex:1 1 14rem;max-width:22rem}\
     .sparkline figcaption{display:flex;justify-content:space-between;font-size:.85rem}\
-    .sparkline .chart{height:48px}";
+    .sparkline .chart{height:48px}\
+    .unavailable{color:#b91c1c}";
 
 /// Draws every `.sparkline .chart` on the page from the series its `data-src` points at, over the window between
 /// its `data-from` and `data-to`. Percent series use a fixed 0–100 scale so a quiet CPU looks quiet.
@@ -148,36 +153,102 @@ for (const chart of document.querySelectorAll(".sparkline .chart")) {
 }
 "##;
 
-/// The sparklines of every series of `subject`, over the 24 hours up to now: one labelled chart each, with the
-/// value from the latest round. Data comes from the JSON API, one 1-minute point per minute.
-fn sparklines(shared: &Shared, subject: &str, latest: Option<&Round>) -> String {
-    // Whole seconds: Safari's Date.parse rejects more than 3 fractional digits.
+/// The 24-hour window sparklines are drawn over, ending now. Whole seconds: Safari's Date.parse rejects more than
+/// 3 fractional digits.
+fn sparkline_window(shared: &Shared) -> (Timestamp, Timestamp) {
     let to = shared
         .clock
         .now()
         .round(jiff::Unit::Second)
         .expect("now rounds to a second");
-    let from = to - RAW_FOR;
-    let mut out = String::from("<div class=\"sparklines\">");
-    for series in shared.store.series_of(subject).unwrap() {
-        let value = latest
-            .and_then(|round| round.value(&series.metric))
-            .map_or(NO_VALUE.to_string(), |v| series.unit.format(v));
-        let src = format!(
-            "/api/series/{subject}/{}?from={from}&to={to}&step=60",
-            series.metric
-        );
+    (to - RAW_FOR, to)
+}
+
+/// One labelled sparkline of a series of `subject`, with its value from the latest round. Its chart gets its data
+/// from the JSON API, one 1-minute point per minute.
+fn sparkline(
+    subject: &str,
+    series: &SeriesInfo,
+    latest: Option<&Round>,
+    (from, to): (Timestamp, Timestamp),
+) -> String {
+    let value = latest.and_then(|round| round.value(&series.metric));
+    let level = Level::Normal;
+    let shown = value.map_or(NO_VALUE.to_string(), |v| series.unit.format(v));
+    let src = format!(
+        "/api/series/{subject}/{}?from={from}&to={to}&step=60",
+        series.metric
+    );
+    format!(
+        "<figure class=\"sparkline\"><figcaption><span class=\"label\">{}</span>\
+         <span class=\"value {}\" data-level=\"{}\">{}</span></figcaption>\
+         <div class=\"chart\" data-src=\"{}\" data-from=\"{from}\" data-to=\"{to}\"></div></figure>",
+        escape(&series.label),
+        level.css_class(),
+        level.key(),
+        escape(&shown),
+        escape(&src),
+    )
+}
+
+/// The sections of `subject`'s card, in [`Section::ALL`] order: each with the sparklines of its series over the 24
+/// hours up to now, and "unavailable" with the reason when that section failed on its own in the latest round
+/// (see [`section_source`]). A section with neither is left out. `parts_answered` is false when the whole Source
+/// failed, which the card already says; the sections' own reasons would be from an older round.
+fn sections(
+    shared: &Shared,
+    subject: &str,
+    latest: Option<&Round>,
+    parts_answered: bool,
+) -> String {
+    let window = sparkline_window(shared);
+    let series = shared.store.series_of(subject).unwrap();
+    let mut out = String::new();
+    for section in Section::ALL {
+        let error = if parts_answered {
+            shared
+                .store
+                .source_error(&section_source(subject, section))
+                .unwrap()
+        } else {
+            None
+        };
+        let in_section: Vec<_> = series.iter().filter(|s| s.section == section).collect();
+        if in_section.is_empty() && error.is_none() {
+            continue;
+        }
         out.push_str(&format!(
-            "<figure class=\"sparkline\"><figcaption><span class=\"label\">{}</span>\
-             <span class=\"value\">{}</span></figcaption>\
-             <div class=\"chart\" data-src=\"{}\" data-from=\"{from}\" data-to=\"{to}\"></div></figure>",
-            escape(&series.label),
-            escape(&value),
-            escape(&src),
+            "<section class=\"group {}\"><h3>{}</h3>",
+            section.key(),
+            section.title()
         ));
+        if let Some(note) = section_note(section) {
+            out.push_str(&format!("<p class=\"note\">{note}</p>"));
+        }
+        if let Some(reason) = error {
+            out.push_str(&format!(
+                "<p class=\"unavailable\">{} unavailable: {}</p>",
+                section.title(),
+                escape(&reason)
+            ));
+        }
+        out.push_str("<div class=\"sparklines\">");
+        for s in in_section {
+            out.push_str(&sparkline(subject, s, latest, window));
+        }
+        out.push_str("</div></section>");
     }
-    out.push_str("</div>");
     out
+}
+
+/// What the owner must know to read a section right.
+fn section_note(section: Section) -> Option<&'static str> {
+    match section {
+        Section::PowerEstimate => {
+            Some("Estimate of the CPU package from its own RAPL counters, not wall power.")
+        }
+        _ => None,
+    }
 }
 
 fn machine_card(shared: &Shared) -> String {
@@ -186,16 +257,17 @@ fn machine_card(shared: &Shared) -> String {
         .as_ref()
         .map_or("never".to_string(), |round| round.at.to_string());
     let read_at = format!("<p class=\"read-at\">Last read {read_at}</p>");
-    let sparklines = sparklines(shared, MACHINE, latest.as_ref());
 
     if let Some(reason) = shared.store.source_error(MACHINE).unwrap() {
+        let sections = sections(shared, MACHINE, latest.as_ref(), false);
         return format!(
-            "<p class=\"unavailable\">Machine unavailable: {}</p>{read_at}{sparklines}",
+            "<p class=\"unavailable\">Machine unavailable: {}</p>{read_at}{sections}",
             escape(&reason)
         );
     }
+    let sections = sections(shared, MACHINE, latest.as_ref(), true);
     let Some(round) = latest else {
-        return read_at;
+        return format!("{read_at}{sections}");
     };
     let shown = |metric: &str, unit: Unit| {
         round
@@ -210,7 +282,7 @@ fn machine_card(shared: &Shared) -> String {
         _ => NO_VALUE.to_string(),
     };
     format!(
-        "<p>CPU {}</p><p>Memory {} used, {available} available, {} total</p>{read_at}{sparklines}",
+        "<p>CPU {}</p><p>Memory {} used, {available} available, {} total</p>{read_at}{sections}",
         shown(CPU_PERCENT, Unit::Percent),
         shown(MEMORY_USED_BYTES, Unit::Bytes),
         shown(MEMORY_TOTAL_BYTES, Unit::Bytes),
