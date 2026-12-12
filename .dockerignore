@@ -1,0 +1,7 @@
+# Only what the build needs goes into the context.
+target/
+.git/
+.github/
+.dockerignore
+Dockerfile
+*.sqlite
