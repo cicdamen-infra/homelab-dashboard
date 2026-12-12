@@ -4,4 +4,4 @@ target/
 .github/
 .dockerignore
 Dockerfile
-*.sqlite
+*.sqlite*

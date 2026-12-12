@@ -16,8 +16,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # host /proc and /sys (RAPL's energy counter is root-only).
 FROM gcr.io/distroless/cc-debian13
 COPY --from=build /usr/local/bin/homelab-dashboard /usr/local/bin/homelab-dashboard
-ENV HD_LISTEN=0.0.0.0:8080 \
-    HD_DB_PATH=/data/dashboard.sqlite
+# The binary's defaults (src/main.rs) fit the image: it serves on 8080 and keeps history in /data/dashboard.sqlite.
 EXPOSE 8080
+# Declared so /data exists even when nothing is mounted there; the store does not create it.
 VOLUME /data
 ENTRYPOINT ["/usr/local/bin/homelab-dashboard"]
