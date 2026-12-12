@@ -85,6 +85,7 @@ impl Store {
                 available_bytes: self.value_at(MACHINE, MEMORY_AVAILABLE, at)?.unwrap_or(0.0)
                     as u64,
             },
+            usage: Default::default(),
             // Placeholders until #8's wiring stores Temperature and Power Estimate.
             temperature: Err(SourceError("not stored yet".into())),
             power: Err(SourceError("not stored yet".into())),
