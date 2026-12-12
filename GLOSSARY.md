@@ -1,0 +1,60 @@
+# Homelab Dashboard
+
+A status overview of the homelab: what is running on it, what it consumes, and how hot the hardware gets.
+
+## Language
+
+### What is observed
+
+**Machine**:
+A physical computer in the homelab; today there is exactly one, `homelab`.
+_Avoid_: Server, box, host (when meaning the hardware)
+
+**Node**:
+A **Machine** in its role as a member of the k3s cluster.
+_Avoid_: Machine (when talking about the cluster's view)
+
+**App**:
+One Argo CD Application: the unit the dashboard lists as "something running". An **App** groups the **Pods** it deploys, possibly across several namespaces.
+_Avoid_: Service, workload, project, deployment
+
+**Pod**:
+A running Kubernetes pod belonging to an **App**; the level you drill into below an **App**.
+_Avoid_: Container (a Pod can hold several)
+
+**VM**:
+A virtual machine running on a **Machine** outside the cluster, such as Home Assistant (`haos`); listed beside the **Apps** as something running, but not an **App**.
+_Avoid_: Guest, domain, App
+
+**Sandbox**:
+An agent environment from the `agents` **App**; shown like any other **Pod**, with no special treatment.
+
+### What is measured
+
+**Usage**:
+How much CPU, memory, network or disk I/O a **Machine**, an **App** or a **VM** takes up at a moment in time.
+_Avoid_: Load, consumption (ambiguous with power)
+
+**Storage**:
+How much space is used and free, on each filesystem of a **Machine** and in each **Volume**, along with what is filling it (images, **Volumes**, logs, other).
+_Avoid_: Disk (alone), space
+
+**Volume**:
+A persistent volume holding data, belonging to the **App** that deployed it; a Volume no **App** owns is _unowned_.
+_Avoid_: PVC, PV, disk
+
+**Drive Health**:
+A drive's own report of its condition: wear, power-on hours and media errors.
+_Avoid_: SMART (the mechanism, not the concept)
+
+**Temperature**:
+A heat reading from a sensor on a **Machine**, such as a CPU core or the SSD.
+_Avoid_: Heat, temp
+
+**Power Estimate**:
+The CPU package's own report of its electrical draw. It is not the wall-socket draw of the **Machine**.
+_Avoid_: Power usage, wattage (implies a wall measurement)
+
+**Status**:
+An **App**'s Argo CD sync and health state, such as Synced/Healthy or OutOfSync/Degraded.
+_Avoid_: State, health (alone)
