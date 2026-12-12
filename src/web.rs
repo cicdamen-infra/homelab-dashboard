@@ -46,18 +46,21 @@ struct SeriesResponse {
     v: Vec<f64>,
 }
 
-/// `GET /api/series/{subject}/{metric}?from=&to=&step=`: one series over a time range, read-only.
+/// `GET /api/series/{subject}/{metric}?from=&to=&step=`: one Series over a time range, read-only.
 ///
-/// - `subject` is what was measured (`machine`), `metric` the series within it (`cpu_percent`); see
-///   [`crate::series`] for the series there are.
-/// - `from` and `to` are RFC 3339 times, both inclusive; they default to the last 24 hours up to now.
-/// - The resolution follows the age of the data: raw readings (every 10 s) within the last 24 hours, 1-minute
-///   averages before that, up to 7 days back. Nothing older is kept.
+/// - `subject` is what was measured (`machine`), `metric` the Series within it (`cpu_percent`); see
+///   [`crate::series`] for the Series there are.
+/// - `from` and `to` are RFC 3339 times, both inclusive; they default to the 24 hours up to now. Write UTC times
+///   with `Z`, or URL-encode the `+` of an offset.
+/// - The resolution follows the age of the data: raw readings (every 10 s) for the last 24 hours (up to a minute
+///   more, as only whole minutes are averaged), 1-minute averages timed at the minute's start before that, up to 7
+///   days back. Nothing older is kept.
 /// - `step`, in seconds, optionally averages the points further into buckets of that length, each timed at the
 ///   bucket's start; sparklines ask for `step=60` to stay small.
 ///
-/// Answers `{"subject", "metric", "label", "unit", "t": [ms, ...], "v": [value, ...]}`, where `unit` is `percent`
-/// or `bytes`; 404 for a series never recorded, 400 for a bad range.
+/// Answers `{"subject", "metric", "label", "unit", "t": [ms, ...], "v": [value, ...]}`, where `t` holds Unix
+/// milliseconds, oldest first, and `unit` is `percent` or `bytes`; 404 for a Series never recorded, 400 for a bad
+/// range.
 async fn series(
     State(shared): State<Arc<Shared>>,
     Path((subject, metric)): Path<(String, String)>,
@@ -219,37 +222,28 @@ const UPLOT_JS: &str = include_str!("../static/vendor/uplot/uPlot.iife.min.js");
 const UPLOT_CSS: &str = include_str!("../static/vendor/uplot/uPlot.min.css");
 const UPLOT_LICENCE: &str = include_str!("../static/vendor/uplot/LICENSE");
 
-/// Static files may be cached for an hour; the page refreshes every 10 s and need not fetch uPlot each time.
-const CACHE_STATIC: (header::HeaderName, &str) = (header::CACHE_CONTROL, "public, max-age=3600");
-
-async fn uplot_js() -> impl IntoResponse {
+/// A file built into the binary. It may be cached for an hour; the page refreshes every 10 s and need not fetch
+/// uPlot each time.
+fn static_file(content_type: &'static str, body: &'static str) -> impl IntoResponse {
     (
         [
-            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
-            CACHE_STATIC,
+            (header::CONTENT_TYPE, content_type),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
         ],
-        UPLOT_JS,
+        body,
     )
+}
+
+async fn uplot_js() -> impl IntoResponse {
+    static_file("text/javascript; charset=utf-8", UPLOT_JS)
 }
 
 async fn uplot_css() -> impl IntoResponse {
-    (
-        [
-            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-            CACHE_STATIC,
-        ],
-        UPLOT_CSS,
-    )
+    static_file("text/css; charset=utf-8", UPLOT_CSS)
 }
 
 async fn uplot_licence() -> impl IntoResponse {
-    (
-        [
-            (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
-            CACHE_STATIC,
-        ],
-        UPLOT_LICENCE,
-    )
+    static_file("text/plain; charset=utf-8", UPLOT_LICENCE)
 }
 
 /// Escape text for HTML element content and attribute values.

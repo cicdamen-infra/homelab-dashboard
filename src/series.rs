@@ -1,18 +1,18 @@
 //! Series: the numbers the dashboard keeps history for. Every Series the collector records is stored, served by the
 //! JSON API and drawn as a sparkline on the overview, with no further code.
 //!
-//! To add a Machine metric: add a field to [`MachineReading`] (and its parsing in the Machine source), then push one
-//! [`Series`] for it in [`machine_series`]. That is the only place a Machine metric is named, labelled and given a
-//! unit.
+//! To add a Series of the Machine: add a field to [`MachineReading`] (and its parsing in the Machine source), then
+//! push one [`SeriesReading`] for it in [`machine_series`]. That is the only place a Machine Series is named
+//! (its metric), labelled and given a unit.
 
 use serde::Serialize;
 
 use crate::sources::MachineReading;
 
-/// One value of a numeric series in one reading, with how to show it.
+/// One reading of a Series: its value at one moment, with how to show it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Series {
-    /// Stable key of the series within its subject, such as `cpu_percent`. Used in URLs and in the store, so it must
+pub struct SeriesReading {
+    /// Stable key of the Series within its subject, such as `cpu_percent`. Used in URLs and in the store, so it must
     /// stay the same across releases; use only `a-z`, `0-9` and `_`.
     pub metric: String,
     /// What the owner reads next to the sparkline, such as "CPU".
@@ -21,7 +21,7 @@ pub struct Series {
     pub value: f64,
 }
 
-impl Series {
+impl SeriesReading {
     pub fn new(
         metric: impl Into<String>,
         label: impl Into<String>,
@@ -79,19 +79,19 @@ pub const MEMORY_TOTAL_BYTES: &str = "memory_total_bytes";
 
 /// Every Series in one reading of the Machine's Usage, in the order the overview shows them. A value the reading
 /// lacks (CPU on the very first read) is left out.
-pub fn machine_series(reading: &MachineReading) -> Vec<Series> {
+pub fn machine_series(reading: &MachineReading) -> Vec<SeriesReading> {
     let memory = &reading.memory;
     let mut series = Vec::new();
     if let Some(cpu) = reading.cpu_percent {
-        series.push(Series::new(CPU_PERCENT, "CPU", Unit::Percent, cpu));
+        series.push(SeriesReading::new(CPU_PERCENT, "CPU", Unit::Percent, cpu));
     }
-    series.push(Series::new(
+    series.push(SeriesReading::new(
         MEMORY_USED_BYTES,
         "Memory used",
         Unit::Bytes,
         memory.used_bytes() as f64,
     ));
-    series.push(Series::new(
+    series.push(SeriesReading::new(
         MEMORY_TOTAL_BYTES,
         "Memory total",
         Unit::Bytes,

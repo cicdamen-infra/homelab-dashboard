@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::series::{Series, Unit};
+use crate::series::{SeriesReading, Unit};
 
 /// The subject under which the Machine's readings are stored, and the name of its Source.
 pub const MACHINE: &str = "machine";
@@ -89,7 +89,8 @@ impl Store {
              CREATE INDEX IF NOT EXISTS readings_series ON readings (subject, metric, at_ms);
              CREATE INDEX IF NOT EXISTS readings_at ON readings (at_ms);
              -- 1-minute averages of older readings, kept for MINUTES_FOR. at_ms is the start of the minute,
-             -- count how many readings the average covers.
+             -- count how many readings the average covers, so that readings arriving for a minute already averaged
+             -- (after the system clock is set back) are merged in with the right weight.
              CREATE TABLE IF NOT EXISTS minutes (
                  subject TEXT NOT NULL,
                  metric  TEXT NOT NULL,
@@ -114,7 +115,7 @@ impl Store {
         &self,
         subject: &str,
         at: Timestamp,
-        series: &[Series],
+        series: &[SeriesReading],
     ) -> Result<(), StoreError> {
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction()?;
