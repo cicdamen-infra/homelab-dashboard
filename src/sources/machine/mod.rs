@@ -1,5 +1,7 @@
 mod disk;
+mod hwmon;
 mod net;
+mod rapl;
 mod usage;
 
 use std::fs;
@@ -9,17 +11,21 @@ use std::sync::Mutex;
 use super::{MachineReading, MachineSource, Memory, SourceError};
 
 pub use disk::DiskThroughput;
+pub use hwmon::{CoreTemperature, CpuTemperature};
 pub use net::{NetworkInterface, NetworkThroughput};
+pub use rapl::PowerEstimate;
 pub use usage::{LoadAverage, Swap, UsageDetail};
 
-/// The real Machine source: reads `proc/` under a root folder (`/` in production, the host's `/proc` mounted
-/// read-only; a fixture folder in tests).
+/// The real Machine source: reads `proc/` and `sys/` under a root folder (`/` in production, the host's `/proc`
+/// and `/sys` mounted read-only; a fixture folder in tests).
 pub struct ProcMachineSource {
     root: PathBuf,
     /// CPU counters from the previous read, to compute busy % from the difference.
     previous_cpu: Mutex<Option<CpuTimes>>,
     /// Counters from the previous read for the full Usage: per-core CPU, network and disk.
     previous_usage: Mutex<Option<usage::Counters>>,
+    /// RAPL energy counters from the previous read, to compute the Power Estimate from the difference.
+    previous_energy: Mutex<Option<rapl::EnergySample>>,
 }
 
 impl ProcMachineSource {
@@ -28,6 +34,7 @@ impl ProcMachineSource {
             root: root.into(),
             previous_cpu: Mutex::new(None),
             previous_usage: Mutex::new(None),
+            previous_energy: Mutex::new(None),
         }
     }
 
@@ -54,6 +61,8 @@ impl MachineSource for ProcMachineSource {
             cpu_percent,
             memory,
             usage,
+            temperature: hwmon::read_cpu_temperature(&self.root),
+            power: rapl::read_power(&self.root, &self.previous_energy),
         })
     }
 }

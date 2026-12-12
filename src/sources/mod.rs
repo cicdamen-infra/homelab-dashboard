@@ -6,8 +6,8 @@ use std::fmt;
 use std::sync::Arc;
 
 pub use machine::{
-    DiskThroughput, LoadAverage, NetworkInterface, NetworkThroughput, ProcMachineSource, Swap,
-    UsageDetail,
+    CoreTemperature, CpuTemperature, DiskThroughput, LoadAverage, NetworkInterface,
+    NetworkThroughput, PowerEstimate, ProcMachineSource, Swap, UsageDetail,
 };
 
 /// Why a Source could not produce a reading this round.
@@ -43,6 +43,10 @@ pub struct MachineReading {
     pub memory: Memory,
     /// Everything else about the Machine's Usage: per-core CPU, load average, swap, uptime, network and disk I/O.
     pub usage: UsageDetail,
+    /// CPU Temperature from the `coretemp` sensor. Fails on its own, without failing the rest of the reading.
+    pub temperature: Result<CpuTemperature, SourceError>,
+    /// The CPU package's Power Estimate from RAPL. Fails on its own (for example when not running as root).
+    pub power: Result<PowerEstimate, SourceError>,
 }
 
 /// Reads the Machine: `/proc` and `/sys` of the host.

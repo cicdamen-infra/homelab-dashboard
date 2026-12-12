@@ -38,6 +38,8 @@ pub fn reading(cpu_percent: Option<f64>, total: u64, available: u64) -> MachineR
             available_bytes: available,
         },
         usage: Default::default(),
+        temperature: Err(SourceError("not faked".into())),
+        power: Err(SourceError("not faked".into())),
     }
 }
 
