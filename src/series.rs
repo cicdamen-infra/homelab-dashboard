@@ -72,22 +72,27 @@ impl Unit {
     }
 }
 
+/// Machine series the overview also shows as plain values, beside their sparklines.
+pub const CPU_PERCENT: &str = "cpu_percent";
+pub const MEMORY_USED_BYTES: &str = "memory_used_bytes";
+pub const MEMORY_TOTAL_BYTES: &str = "memory_total_bytes";
+
 /// Every Series in one reading of the Machine's Usage, in the order the overview shows them. A value the reading
 /// lacks (CPU on the very first read) is left out.
 pub fn machine_series(reading: &MachineReading) -> Vec<Series> {
     let memory = &reading.memory;
     let mut series = Vec::new();
     if let Some(cpu) = reading.cpu_percent {
-        series.push(Series::new("cpu_percent", "CPU", Unit::Percent, cpu));
+        series.push(Series::new(CPU_PERCENT, "CPU", Unit::Percent, cpu));
     }
     series.push(Series::new(
-        "memory_used_bytes",
+        MEMORY_USED_BYTES,
         "Memory used",
         Unit::Bytes,
         memory.used_bytes() as f64,
     ));
     series.push(Series::new(
-        "memory_total_bytes",
+        MEMORY_TOTAL_BYTES,
         "Memory total",
         Unit::Bytes,
         memory.total_bytes as f64,

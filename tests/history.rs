@@ -140,3 +140,66 @@ async fn a_range_spanning_24_hours_ago_has_1_minute_points_before_and_raw_readin
     assert_eq!(series["t"], json!(expected_t));
     assert_eq!(series["v"], json!(expected_v));
 }
+
+#[tokio::test]
+async fn a_series_says_what_it_is_and_how_to_read_it() {
+    let h = harness();
+    collect_cpu(&h, 12.5, TEN_SECONDS).await;
+
+    let (_, cpu) = get_json(&h.app, "/api/series/machine/cpu_percent").await;
+    let (_, memory) = get_json(&h.app, "/api/series/machine/memory_used_bytes").await;
+
+    assert_eq!(cpu["label"], "CPU");
+    assert_eq!(cpu["unit"], "percent");
+    assert_eq!(memory["label"], "Memory used");
+    assert_eq!(memory["unit"], "bytes");
+    assert_eq!(memory["v"], json!([4.0 * GIB as f64]));
+}
+
+#[tokio::test]
+async fn without_a_range_a_series_covers_the_last_24_hours() {
+    let h = harness();
+    // At 18:00, 18:30 and 18:15 the next day.
+    collect_cpu(&h, 10.0, SignedDuration::from_mins(30)).await;
+    collect_cpu(&h, 20.0, SignedDuration::from_mins(23 * 60 + 45)).await;
+    collect_cpu(&h, 30.0, SignedDuration::ZERO).await;
+
+    let (_, series) = get_json(&h.app, "/api/series/machine/cpu_percent").await;
+
+    assert_eq!(series["v"], json!([20.0, 30.0]), "{series}");
+}
+
+#[tokio::test]
+async fn step_averages_points_into_buckets_of_that_many_seconds() {
+    let h = harness();
+    collect_two_minutes(&h).await;
+
+    let (_, series) = get_json(&h.app, &format!("{FIRST_TWO_MINUTES}&step=60")).await;
+
+    assert_eq!(series["t"], json!([ms("18:00:00"), ms("18:01:00")]));
+    assert_eq!(series["v"], json!([35.0, 95.0]));
+}
+
+#[tokio::test]
+async fn a_series_never_recorded_is_not_found() {
+    let h = harness();
+    h.app.collect_once().await;
+
+    let (status, _) = get(&h.app, "/api/series/machine/no_such_metric").await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_backwards_range_is_a_bad_request() {
+    let h = harness();
+    h.app.collect_once().await;
+
+    let (status, _) = get(
+        &h.app,
+        "/api/series/machine/memory_used_bytes?from=2026-12-12T19:00:00Z&to=2026-12-12T18:00:00Z",
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

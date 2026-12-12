@@ -3,15 +3,15 @@
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
-use crate::series::Unit;
-use crate::store::{MACHINE, RAW_FOR};
+use crate::series::{CPU_PERCENT, MEMORY_TOTAL_BYTES, MEMORY_USED_BYTES, Unit};
+use crate::store::{MACHINE, RAW_FOR, Round};
 use crate::{COLLECT_EVERY, Shared};
 
 pub(crate) fn router(shared: Arc<Shared>) -> Router {
@@ -19,6 +19,9 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .route("/", get(overview))
         .route("/health", get(health))
         .route("/api/series/{subject}/{metric}", get(series))
+        .route("/static/uplot.js", get(uplot_js))
+        .route("/static/uplot.css", get(uplot_css))
+        .route("/static/uplot.LICENSE.txt", get(uplot_licence))
         .with_state(shared)
 }
 
@@ -111,9 +114,67 @@ async fn overview(State(shared): State<Arc<Shared>>) -> Html<String> {
     Html(format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <meta http-equiv=\"refresh\" content=\"{refresh}\"><title>Homelab</title></head><body>\
-         <h1>Homelab</h1><section><h2>Machine</h2>{machine}</section></body></html>"
+         <meta http-equiv=\"refresh\" content=\"{refresh}\"><title>Homelab</title>\
+         <link rel=\"stylesheet\" href=\"/static/uplot.css\"><style>{STYLE}</style></head><body>\
+         <h1>Homelab</h1><section><h2>Machine</h2>{machine}</section>\
+         <script src=\"/static/uplot.js\"></script><script>{SPARKLINES_JS}</script></body></html>"
     ))
+}
+
+const STYLE: &str = "\
+    .sparklines{display:flex;flex-wrap:wrap;gap:1rem;margin:0}\
+    .sparkline{margin:0;width:15rem}\
+    .sparkline figcaption{display:flex;justify-content:space-between;font-size:.85rem}\
+    .sparkline .chart{height:48px}";
+
+/// Draws every `.sparkline .chart` on the page from the series its `data-src` points at, over the window between
+/// its `data-from` and `data-to`. Percent series use a fixed 0–100 scale so a quiet CPU looks quiet.
+const SPARKLINES_JS: &str = r##"
+for (const chart of document.querySelectorAll(".sparkline .chart")) {
+  const from = Date.parse(chart.dataset.from), to = Date.parse(chart.dataset.to);
+  fetch(chart.dataset.src).then(r => r.json()).then(s => {
+    new uPlot({
+      width: chart.clientWidth || 240, height: 48, ms: 1,
+      legend: {show: false}, cursor: {show: false},
+      axes: [{show: false}, {show: false}],
+      scales: {x: {time: true, range: () => [from, to]},
+               y: s.unit === "percent" ? {range: () => [0, 100]} : {}},
+      series: [{}, {stroke: "#2563eb", width: 1.5, fill: "rgba(37,99,235,0.12)", points: {show: false}}],
+    }, [s.t, s.v], chart);
+  }).catch(() => chart.classList.add("failed"));
+}
+"##;
+
+/// The sparklines of every series of `subject`, over the 24 hours up to now: one labelled chart each, with the
+/// value from the latest round. Data comes from the JSON API, one 1-minute point per minute.
+fn sparklines(shared: &Shared, subject: &str, latest: Option<&Round>) -> String {
+    // Whole seconds: Safari's Date.parse rejects more than 3 fractional digits.
+    let to = shared
+        .clock
+        .now()
+        .round(jiff::Unit::Second)
+        .expect("now rounds to a second");
+    let from = to - RAW_FOR;
+    let mut out = String::from("<div class=\"sparklines\">");
+    for series in shared.store.series_of(subject).unwrap() {
+        let value = latest
+            .and_then(|round| round.value(&series.metric))
+            .map_or(NO_VALUE.to_string(), |v| series.unit.format(v));
+        let src = format!(
+            "/api/series/{subject}/{}?from={from}&to={to}&step=60",
+            series.metric
+        );
+        out.push_str(&format!(
+            "<figure class=\"sparkline\"><figcaption><span class=\"label\">{}</span>\
+             <span class=\"value\">{}</span></figcaption>\
+             <div class=\"chart\" data-src=\"{}\" data-from=\"{from}\" data-to=\"{to}\"></div></figure>",
+            escape(&series.label),
+            escape(&value),
+            escape(&src),
+        ));
+    }
+    out.push_str("</div>");
+    out
 }
 
 fn machine_card(shared: &Shared) -> String {
@@ -122,10 +183,11 @@ fn machine_card(shared: &Shared) -> String {
         .as_ref()
         .map_or("never".to_string(), |round| round.at.to_string());
     let read_at = format!("<p class=\"read-at\">Last read {read_at}</p>");
+    let sparklines = sparklines(shared, MACHINE, latest.as_ref());
 
     if let Some(reason) = shared.store.source_error(MACHINE).unwrap() {
         return format!(
-            "<p class=\"unavailable\">Machine unavailable: {}</p>{read_at}",
+            "<p class=\"unavailable\">Machine unavailable: {}</p>{read_at}{sparklines}",
             escape(&reason)
         );
     }
@@ -138,17 +200,55 @@ fn machine_card(shared: &Shared) -> String {
             .map_or(NO_VALUE.to_string(), |v| unit.format(v))
     };
     let available = match (
-        round.value("memory_total_bytes"),
-        round.value("memory_used_bytes"),
+        round.value(MEMORY_TOTAL_BYTES),
+        round.value(MEMORY_USED_BYTES),
     ) {
         (Some(total), Some(used)) => Unit::Bytes.format(total - used),
         _ => NO_VALUE.to_string(),
     };
     format!(
-        "<p>CPU {}</p><p>Memory {} used, {available} available, {} total</p>{read_at}",
-        shown("cpu_percent", Unit::Percent),
-        shown("memory_used_bytes", Unit::Bytes),
-        shown("memory_total_bytes", Unit::Bytes),
+        "<p>CPU {}</p><p>Memory {} used, {available} available, {} total</p>{read_at}{sparklines}",
+        shown(CPU_PERCENT, Unit::Percent),
+        shown(MEMORY_USED_BYTES, Unit::Bytes),
+        shown(MEMORY_TOTAL_BYTES, Unit::Bytes),
+    )
+}
+
+/// uPlot (MIT), vendored in `static/vendor/uplot/` and built into the binary so the image needs no other files.
+const UPLOT_JS: &str = include_str!("../static/vendor/uplot/uPlot.iife.min.js");
+const UPLOT_CSS: &str = include_str!("../static/vendor/uplot/uPlot.min.css");
+const UPLOT_LICENCE: &str = include_str!("../static/vendor/uplot/LICENSE");
+
+/// Static files may be cached for an hour; the page refreshes every 10 s and need not fetch uPlot each time.
+const CACHE_STATIC: (header::HeaderName, &str) = (header::CACHE_CONTROL, "public, max-age=3600");
+
+async fn uplot_js() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            CACHE_STATIC,
+        ],
+        UPLOT_JS,
+    )
+}
+
+async fn uplot_css() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
+            CACHE_STATIC,
+        ],
+        UPLOT_CSS,
+    )
+}
+
+async fn uplot_licence() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+            CACHE_STATIC,
+        ],
+        UPLOT_LICENCE,
     )
 }
 

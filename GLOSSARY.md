@@ -58,3 +58,9 @@ _Avoid_: Power usage, wattage (implies a wall measurement)
 **Status**:
 An **App**'s Argo CD sync and health state, such as Synced/Healthy or OutOfSync/Degraded.
 _Avoid_: State, health (alone)
+
+### History
+
+**Series**:
+The history of one numeric value of one subject (the **Machine**, an **App**, a **Pod**, a **Volume** or a **VM**), such as the **Machine**'s CPU **Usage**. Raw readings are kept for 24 hours, then averaged into 1-minute points kept for 7 days. Every Series gets a 24-hour sparkline on the overview.
+_Avoid_: Metric (that is the key of a Series within its subject), time series
