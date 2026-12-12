@@ -1,7 +1,7 @@
 //! Homelab dashboard server. Configured by environment variables:
 //!
 //! - `HD_LISTEN`: address to serve on (default `0.0.0.0:8080`)
-//! - `HD_HOST_ROOT`: where the host's root filesystem is visible, read-only; `proc/` is read under it (default `/`)
+//! - `HD_HOST_ROOT`: where the host's root filesystem is visible, read-only; `proc/` and `sys/` are read under it (default `/`)
 //! - `HD_DB_PATH`: the SQLite file for history (default `/data/dashboard.sqlite`)
 
 use std::env;

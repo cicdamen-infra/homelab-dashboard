@@ -41,21 +41,21 @@ pub(super) fn read_power(
 #[derive(Clone, Copy, Debug)]
 pub(super) struct EnergySample {
     uptime_seconds: f64,
-    package: Counter,
-    core: Counter,
-    uncore: Counter,
+    package: EnergyCounter,
+    core: EnergyCounter,
+    uncore: EnergyCounter,
 }
 
 /// One RAPL zone's energy counter, in microjoules, and the value after which it wraps to zero.
 #[derive(Clone, Copy, Debug)]
-struct Counter {
+struct EnergyCounter {
     energy_uj: u64,
     max_energy_range_uj: u64,
 }
 
-impl Counter {
+impl EnergyCounter {
     /// Microjoules used between `before` and `self`, across at most one wrap-around.
-    fn used_since(self, before: Counter) -> Option<u64> {
+    fn used_since(self, before: EnergyCounter) -> Option<u64> {
         if self.energy_uj >= before.energy_uj {
             Some(self.energy_uj - before.energy_uj)
         } else {
@@ -82,27 +82,33 @@ impl EnergySample {
 
     /// The Power Estimate between `before` and `self`, or no watts when there is nothing to compare with.
     fn power_since(self, before: Option<EnergySample>) -> PowerEstimate {
-        let watts = |pick: fn(&EnergySample) -> Counter| {
-            let before = before?;
-            let seconds = self.uptime_seconds - before.uptime_seconds;
-            if seconds <= 0.0 {
-                return None; // A reboot, or no time passed.
-            }
-            let used = pick(&self).used_since(pick(&before))?;
-            Some(used as f64 / 1e6 / seconds)
+        let no_watts = PowerEstimate {
+            package_watts: None,
+            core_watts: None,
+            uncore_watts: None,
+        };
+        let Some(before) = before else {
+            return no_watts; // The first read.
+        };
+        let seconds = self.uptime_seconds - before.uptime_seconds;
+        if seconds <= 0.0 {
+            return no_watts; // A reboot, or no time passed.
+        }
+        let watts = |now: EnergyCounter, then: EnergyCounter| {
+            now.used_since(then).map(|uj| uj as f64 / 1e6 / seconds)
         };
         PowerEstimate {
-            package_watts: watts(|s| s.package),
-            core_watts: watts(|s| s.core),
-            uncore_watts: watts(|s| s.uncore),
+            package_watts: watts(self.package, before.package),
+            core_watts: watts(self.core, before.core),
+            uncore_watts: watts(self.uncore, before.uncore),
         }
     }
 }
 
-fn read_counter(zone: &Path) -> Result<Counter, SourceError> {
-    Ok(Counter {
-        energy_uj: read_number(&zone.join("energy_uj"))?,
-        max_energy_range_uj: read_number(&zone.join("max_energy_range_uj"))?,
+fn read_counter(zone: &Path) -> Result<EnergyCounter, SourceError> {
+    Ok(EnergyCounter {
+        energy_uj: read_microjoules(&zone.join("energy_uj"))?,
+        max_energy_range_uj: read_microjoules(&zone.join("max_energy_range_uj"))?,
     })
 }
 
@@ -116,7 +122,7 @@ fn read_uptime(root: &Path) -> Result<f64, SourceError> {
         .ok_or_else(|| SourceError(format!("bad uptime {text:?} in {}", path.display())))
 }
 
-fn read_number<T: std::str::FromStr>(path: &Path) -> Result<T, SourceError> {
+fn read_microjoules(path: &Path) -> Result<u64, SourceError> {
     let text = read(path)?;
     text.trim()
         .parse()
