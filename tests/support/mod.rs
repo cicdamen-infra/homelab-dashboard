@@ -9,10 +9,11 @@ use axum::http::{Request, StatusCode};
 use homelab_dashboard::Dashboard;
 use homelab_dashboard::clock::ManualClock;
 use homelab_dashboard::sources::{
-    ClusterObjects, CoreTemperature, CpuTemperature, DiskThroughput, FilesystemSpace,
-    KubernetesReading, KubernetesSource, LoadAverage, MachineReading, MachineSource, Memory,
-    NetworkInterface, NetworkThroughput, PowerEstimate, ReadFuture, RootBreakdown, SourceError,
-    Sources, StorageSource, StorageSpace, Swap, UsageDetail, apps_from_cluster_objects,
+    ClusterObjects, CoreTemperature, CpuTemperature, DiskThroughput, DriveHealth, ERROR_COUNTERS,
+    ErrorCounter, FilesystemSpace, KubernetesReading, KubernetesSource, LoadAverage,
+    MachineReading, MachineSource, Memory, NetworkInterface, NetworkThroughput, PowerEstimate,
+    ReadFuture, RootBreakdown, SelfAssessment, SmartSource, SourceError, Sources, StorageSource,
+    StorageSpace, Swap, UsageDetail, apps_from_cluster_objects,
 };
 use homelab_dashboard::store::Store;
 use http_body_util::BodyExt;
@@ -285,12 +286,46 @@ fn from_json<T: serde::de::DeserializeOwned>(json: serde_json::Value) -> T {
     serde_json::from_value(json).unwrap()
 }
 
+/// A SMART source that returns whatever the test last told it to.
+pub struct FakeSmart(Mutex<Result<DriveHealth, SourceError>>);
+
+impl FakeSmart {
+    pub fn set(&self, next: Result<DriveHealth, SourceError>) {
+        *self.0.lock().unwrap() = next;
+    }
+}
+
+impl SmartSource for FakeSmart {
+    fn read(&self) -> Result<DriveHealth, SourceError> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// A healthy SSD at 41 °C, with every error counter at 0.
+pub fn drive_health() -> DriveHealth {
+    DriveHealth {
+        read_at: start(),
+        self_assessment: SelfAssessment::Passed,
+        temperature_celsius: Some(41.0),
+        power_on_hours: Some(15468.0),
+        remaining_life_percent: Some(100.0),
+        error_counters: ERROR_COUNTERS
+            .iter()
+            .map(|&(attribute, _)| ErrorCounter {
+                attribute,
+                count: 0,
+            })
+            .collect(),
+    }
+}
+
 pub struct Harness {
     pub app: Dashboard,
     pub clock: Arc<ManualClock>,
     pub machine: Arc<FakeMachine>,
     pub kubernetes: Arc<FakeKubernetes>,
     pub storage: Arc<FakeStorage>,
+    pub smart: Arc<FakeSmart>,
 }
 
 pub fn start() -> Timestamp {
@@ -298,7 +333,25 @@ pub fn start() -> Timestamp {
 }
 
 pub fn harness() -> Harness {
+    let smart = Arc::new(FakeSmart(Mutex::new(Ok(drive_health()))));
+    harness_reading_smart(smart.clone(), smart, Arc::new(ManualClock::new(start())))
+}
+
+/// A harness whose SMART source is `source`, such as the real file source, instead of its [`FakeSmart`] (which is
+/// then not asked). `clock` is the harness's clock, for a source that needs one too.
+pub fn harness_with_smart(
+    source: impl FnOnce(Arc<ManualClock>) -> Arc<dyn SmartSource>,
+) -> Harness {
     let clock = Arc::new(ManualClock::new(start()));
+    let fake = Arc::new(FakeSmart(Mutex::new(Ok(drive_health()))));
+    harness_reading_smart(fake, source(clock.clone()), clock)
+}
+
+fn harness_reading_smart(
+    fake: Arc<FakeSmart>,
+    source: Arc<dyn SmartSource>,
+    clock: Arc<ManualClock>,
+) -> Harness {
     let machine = Arc::new(FakeMachine(Mutex::new(Ok(reading(
         Some(12.5),
         11 * GIB,
@@ -315,6 +368,7 @@ pub fn harness() -> Harness {
             machine: machine.clone(),
             kubernetes: kubernetes.clone(),
             storage: storage.clone(),
+            smart: source,
         },
         Store::in_memory().unwrap(),
         clock.clone(),
@@ -325,6 +379,7 @@ pub fn harness() -> Harness {
         machine,
         kubernetes,
         storage,
+        smart: fake,
     }
 }
 

@@ -4,6 +4,8 @@
 //! - `HD_HOST_ROOT`: where the host is visible, read-only: `proc/`, `sys/`, and for Storage `boot/`, the k3s folders
 //!   and `var/log/` are read under it, and statfs of it answers for `/` (default `/`; see ADR-0002)
 //! - `HD_DB_PATH`: the SQLite file for history (default `/data/dashboard.sqlite`)
+//! - `HD_SMART_FILE`: the host's SMART export, `smartctl --json --all` output that a host timer rewrites every 5
+//!   minutes, for Drive Health and the SSD's Temperature (default `smart/smartctl.json` under `HD_HOST_ROOT`)
 
 use std::env;
 use std::path::PathBuf;
@@ -11,7 +13,9 @@ use std::sync::Arc;
 
 use homelab_dashboard::Dashboard;
 use homelab_dashboard::clock::SystemClock;
-use homelab_dashboard::sources::{HostStorageSource, KubeSource, ProcMachineSource, Sources};
+use homelab_dashboard::sources::{
+    HostStorageSource, KubeSource, ProcMachineSource, SmartFileSource, Sources,
+};
 use homelab_dashboard::store::Store;
 
 fn setting(name: &str, default: &str) -> String {
@@ -23,6 +27,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listen = setting("HD_LISTEN", "0.0.0.0:8080");
     let host_root = PathBuf::from(setting("HD_HOST_ROOT", "/"));
     let db_path = PathBuf::from(setting("HD_DB_PATH", "/data/dashboard.sqlite"));
+    let smart_file = env::var_os("HD_SMART_FILE")
+        .map_or_else(|| host_root.join("smart/smartctl.json"), PathBuf::from);
+    let clock = Arc::new(SystemClock);
 
     let store =
         Store::open(&db_path).map_err(|e| format!("cannot open {}: {e}", db_path.display()))?;
@@ -30,8 +37,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         machine: Arc::new(ProcMachineSource::new(&host_root)),
         kubernetes: Arc::new(KubeSource::in_cluster()),
         storage: Arc::new(HostStorageSource::new(&host_root)),
+        smart: Arc::new(SmartFileSource::new(smart_file, clock.clone())),
     };
-    let app = Dashboard::new(sources, store, Arc::new(SystemClock));
+    let app = Dashboard::new(sources, store, clock);
 
     tokio::spawn(app.clone().run_collector());
     // Folder walks (what fills /) in a task of their own, so they never delay a collector round.

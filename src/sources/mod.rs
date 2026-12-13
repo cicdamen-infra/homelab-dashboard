@@ -2,6 +2,7 @@
 
 mod kubernetes;
 mod machine;
+mod smart;
 
 use std::fmt;
 use std::sync::Arc;
@@ -15,6 +16,10 @@ pub use machine::{
     CoreTemperature, CpuTemperature, DiskThroughput, FilesystemSpace, HostStorageSource,
     LoadAverage, NetworkInterface, NetworkThroughput, PowerEstimate, ProcMachineSource, RawSpace,
     RootBreakdown, SpaceReader, Statfs, StorageSpace, Swap, UsageDetail,
+};
+pub use smart::{
+    DriveHealth, ERROR_COUNTERS, ErrorCounter, SMART_STALE_AFTER, SelfAssessment, SmartFileSource,
+    SmartSource,
 };
 
 /// Why a Source could not produce a reading this round.
@@ -77,4 +82,5 @@ pub struct Sources {
     pub machine: Arc<dyn MachineSource>,
     pub kubernetes: Arc<dyn KubernetesSource>,
     pub storage: Arc<dyn StorageSource>,
+    pub smart: Arc<dyn SmartSource>,
 }

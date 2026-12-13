@@ -32,24 +32,35 @@ impl Level {
 /// all of them live here: a Series opts into one with [`crate::series::SeriesReading::with_threshold`], and the
 /// overview colours its value by [`Threshold::level`].
 ///
-/// To add one (the spec's SSD remaining life and Drive Health error counters are next): add a variant, its
-/// key, and its [`Bounds`]. A threshold on something that is not a Series, such as an App's Status, uses [`Level`]
-/// directly.
+/// To add one: add a variant, its key, and its [`Bounds`]. A threshold on something that is not a Series, such as an
+/// App's Status or the drive's self-assessment, uses [`Level`] directly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Threshold {
     /// CPU Temperature, package or core: amber at 80 °C, red at 90 °C.
     CpuTemperature,
     /// How full a filesystem is: amber at 80%, red at 90%.
     Filesystem,
+    /// SSD remaining life: amber at 30% or less, red at 10% or less.
+    RemainingLife,
+    /// A Drive Health error counter: red above 0, with no amber step.
+    ErrorCounter,
 }
 
 impl Threshold {
-    const ALL: [Threshold; 2] = [Threshold::CpuTemperature, Threshold::Filesystem];
+    const ALL: [Threshold; 4] = [
+        Threshold::CpuTemperature,
+        Threshold::Filesystem,
+        Threshold::RemainingLife,
+        Threshold::ErrorCounter,
+    ];
 
     fn bounds(self) -> Bounds {
         match self {
             Threshold::CpuTemperature => Bounds::rising(80.0, 90.0),
             Threshold::Filesystem => Bounds::rising(80.0, 90.0),
+            Threshold::RemainingLife => Bounds::falling(30.0, 10.0),
+            // Counts are whole numbers, so red at 1 or more is red above 0; amber at the same bound never shows.
+            Threshold::ErrorCounter => Bounds::rising(1.0, 1.0),
         }
     }
 
@@ -64,6 +75,8 @@ impl Threshold {
         match self {
             Threshold::CpuTemperature => "cpu_temperature",
             Threshold::Filesystem => "filesystem",
+            Threshold::RemainingLife => "remaining_life",
+            Threshold::ErrorCounter => "error_counter",
         }
     }
 
@@ -72,24 +85,45 @@ impl Threshold {
     }
 }
 
-/// Where a value turns amber and red. A value exactly at a bound is past it. (Thresholds where lower is worse, such
-/// as SSD remaining life, or with no amber step, such as an error counter, add a constructor and a field here.)
+/// Where a value turns amber and red. A value exactly at a bound is past it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Bounds {
     amber: f64,
     red: f64,
+    /// Lower values are worse (SSD remaining life), rather than higher (a temperature).
+    lower_is_worse: bool,
 }
 
 impl Bounds {
     /// Higher is worse: amber at `amber` or more, red at `red` or more.
     const fn rising(amber: f64, red: f64) -> Self {
-        Self { amber, red }
+        Self {
+            amber,
+            red,
+            lower_is_worse: false,
+        }
+    }
+
+    /// Lower is worse: amber at `amber` or less, red at `red` or less.
+    const fn falling(amber: f64, red: f64) -> Self {
+        Self {
+            amber,
+            red,
+            lower_is_worse: true,
+        }
     }
 
     fn level(self, value: f64) -> Level {
-        if value >= self.red {
+        let past = |bound: f64| {
+            if self.lower_is_worse {
+                value <= bound
+            } else {
+                value >= bound
+            }
+        };
+        if past(self.red) {
             Level::Red
-        } else if value >= self.amber {
+        } else if past(self.amber) {
             Level::Amber
         } else {
             Level::Normal

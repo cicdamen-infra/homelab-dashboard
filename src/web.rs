@@ -11,11 +11,13 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::level::Level;
-use crate::series::{CPU_PERCENT, MEMORY_TOTAL_BYTES, MEMORY_USED_BYTES, Section, Unit};
-use crate::sources::KubernetesReading;
+use crate::series::{
+    CPU_PERCENT, MEMORY_TOTAL_BYTES, MEMORY_USED_BYTES, Section, Unit, series_own_source,
+};
+use crate::sources::{KubernetesReading, SelfAssessment};
 use crate::store::{
-    APPS_SNAPSHOT, KUBERNETES, MACHINE, MINUTES_FOR, RAW_FOR, Round, SeriesInfo, app_subject,
-    section_source,
+    APPS_SNAPSHOT, KUBERNETES, MACHINE, MINUTES_FOR, RAW_FOR, Round, SMART, SeriesInfo,
+    app_subject, section_source,
 };
 use crate::{COLLECT_EVERY, Shared};
 
@@ -65,7 +67,7 @@ struct SeriesResponse {
 ///
 /// Answers `{"subject", "metric", "label", "unit", "t": [ms, ...], "v": [value, ...]}`, where `t` holds Unix
 /// milliseconds, oldest first, and `unit` is `percent`, `bytes`, `bytes_per_second`, `number`, `seconds`,
-/// `celsius`, `watts` or `cores`; 404 for a Series never recorded, 400 for a bad range.
+/// `celsius`, `watts`, `cores`, `hours` or `count`; 404 for a Series never recorded, 400 for a bad range.
 async fn series(
     State(shared): State<Arc<Shared>>,
     Path((subject, metric)): Path<(String, String)>,
@@ -191,20 +193,28 @@ fn week_chart(shared: &Shared, subject: &str, metric: &str, caption: &str) -> St
     )
 }
 
-/// One labelled sparkline of a series of `subject`, with its value from the latest round. Its chart gets its data
-/// from the JSON API, one 1-minute point per minute.
+/// One labelled sparkline of a series of `subject`, with its value from the latest round, or "unavailable" when
+/// `source_error` says the Series' own Source failed. Its chart gets its data from the JSON API, one 1-minute point
+/// per minute.
 fn sparkline(
     subject: &str,
     series: &SeriesInfo,
     latest: Option<&Round>,
+    source_error: Option<&str>,
     (from, to): (Timestamp, Timestamp),
 ) -> String {
-    let value = latest.and_then(|round| round.value(&series.metric));
+    let value = latest
+        .filter(|_| source_error.is_none())
+        .and_then(|round| round.value(&series.metric));
     let level = match (series.threshold, value) {
         (Some(threshold), Some(v)) => threshold.level(v),
         _ => Level::Normal,
     };
-    let shown = value.map_or(NO_VALUE.to_string(), |v| series.unit.format(v));
+    let shown = match (value, source_error) {
+        (Some(v), _) => series.unit.format(v),
+        (None, Some(_)) => "unavailable".to_string(),
+        (None, None) => NO_VALUE.to_string(),
+    };
     let src = format!(
         "/api/series/{}/{}?from={from}&to={to}&step=60",
         path_segment(subject),
@@ -224,8 +234,9 @@ fn sparkline(
 
 /// The sections of `subject`'s card, in [`Section::ALL`] order: each with the sparklines of its series over the 24
 /// hours up to now, and "unavailable" with the reason when that section failed on its own in the latest round
-/// (see [`section_source`]). A section with neither is left out. `whole_source_answered` is false when the whole
-/// Source failed, which the card already says; the sections' own reasons would be from an older round.
+/// (see [`section_source`]), or when its own Source failed ([`Section::own_source`]). A section with neither is left
+/// out. `whole_source_answered` is false when the whole Source failed, which the card already says; the sections'
+/// own reasons would be from an older round. A section with a Source of its own still says why that failed.
 fn sections(
     shared: &Shared,
     subject: &str,
@@ -236,13 +247,13 @@ fn sections(
     let series = shared.store.series_of(subject).unwrap();
     let mut out = String::new();
     for section in Section::ALL {
-        let error = if whole_source_answered {
-            shared
+        let error = match section.own_source() {
+            Some(source) => shared.store.source_error(source).unwrap(),
+            None if whole_source_answered => shared
                 .store
                 .source_error(&section_source(subject, section))
-                .unwrap()
-        } else {
-            None
+                .unwrap(),
+            None => None,
         };
         let in_section: Vec<_> = series.iter().filter(|s| s.section == section).collect();
         if in_section.is_empty() && error.is_none() {
@@ -256,16 +267,27 @@ fn sections(
         if let Some(note) = section.note() {
             out.push_str(&format!("<p class=\"note\">{note}</p>"));
         }
-        if let Some(reason) = error {
+        if let Some(reason) = &error {
             out.push_str(&format!(
                 "<p class=\"unavailable\">{} unavailable: {}</p>",
                 section.title(),
-                escape(&reason)
+                escape(reason)
             ));
+        } else if section == Section::DriveHealth {
+            out.push_str(&self_assessment(shared));
         }
         out.push_str("<div class=\"sparklines\">");
         for series in &in_section {
-            out.push_str(&sparkline(subject, series, latest, window));
+            // A Series from a Source other than its section's says on its own when that Source failed.
+            let source_error = series_own_source(&series.metric)
+                .and_then(|source| shared.store.source_error(source).unwrap());
+            out.push_str(&sparkline(
+                subject,
+                series,
+                latest,
+                source_error.as_deref(),
+                window,
+            ));
         }
         out.push_str("</div>");
         for (metric, caption) in section.week_charts() {
@@ -278,11 +300,33 @@ fn sections(
     out
 }
 
+/// The drive's self-assessment, red when FAILED. Shown only while SMART answers: an old verdict is not current.
+fn self_assessment(shared: &Shared) -> String {
+    let Some((_, verdict)) = shared.store.snapshot::<SelfAssessment>(SMART).unwrap() else {
+        return String::new();
+    };
+    let level = match verdict {
+        SelfAssessment::Passed => Level::Normal,
+        SelfAssessment::Failed => Level::Red,
+    };
+    format!(
+        "<p class=\"self-assessment\">Self-assessment \
+         <span class=\"value {}\" data-level=\"{}\">{}</span></p>",
+        level.css_class(),
+        level.key(),
+        verdict.as_str()
+    )
+}
+
 fn machine_card(shared: &Shared) -> String {
     let latest = shared.store.latest_round(MACHINE).unwrap();
-    let read_at = latest
-        .as_ref()
-        .map_or("never".to_string(), |round| round.at.to_string());
+    // When the Machine source last answered: its memory is in every reading. (The latest round may hold only the
+    // SMART source's Series.)
+    let read_at = shared
+        .store
+        .last_recorded(MACHINE, MEMORY_TOTAL_BYTES)
+        .unwrap()
+        .map_or("never".to_string(), |at| at.to_string());
     let read_at = format!("<p class=\"read-at\">Last read {read_at}</p>");
 
     if let Some(reason) = shared.store.source_error(MACHINE).unwrap() {
@@ -370,7 +414,7 @@ fn apps_section(shared: &Shared) -> String {
             count(app.pods.len(), "Pod"),
         ));
         for series in shared.store.series_of(&subject).unwrap() {
-            out.push_str(&sparkline(&subject, &series, latest.as_ref(), window));
+            out.push_str(&sparkline(&subject, &series, latest.as_ref(), None, window));
         }
         out.push_str("</div></section>");
     }
