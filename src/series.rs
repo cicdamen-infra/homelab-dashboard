@@ -6,13 +6,16 @@
 //! (its metric), labelled, put in a section and given a unit, and, with [`SeriesReading::with_threshold`], given the
 //! [`Threshold`] past which the overview shows it amber or red. A part of the Machine that can fail on its own (so its
 //! section shows "unavailable" while the rest renders) is listed in [`machine_section_errors`].
+//!
+//! An App's Series are named in [`app_series`], under the subject [`crate::store::app_subject`]; the overview shows
+//! every Series an App has on its card.
 
 use std::fmt::Write;
 
 use serde::Serialize;
 
 use crate::level::Threshold;
-use crate::sources::{MachineReading, SourceError};
+use crate::sources::{App, MachineReading, SourceError};
 
 /// One reading of a Series: its value at one moment, with how to show it.
 #[derive(Clone, Debug, PartialEq)]
@@ -71,10 +74,12 @@ pub enum Unit {
     Seconds,
     Celsius,
     Watts,
+    /// CPU cores, as Kubernetes counts them (1000 millicores to a core).
+    Cores,
 }
 
 impl Unit {
-    const ALL: [Unit; 7] = [
+    const ALL: [Unit; 8] = [
         Unit::Percent,
         Unit::Bytes,
         Unit::BytesPerSecond,
@@ -82,6 +87,7 @@ impl Unit {
         Unit::Seconds,
         Unit::Celsius,
         Unit::Watts,
+        Unit::Cores,
     ];
 
     /// The unit's key in the store, the same as its name in the JSON API.
@@ -94,6 +100,7 @@ impl Unit {
             Unit::Seconds => "seconds",
             Unit::Celsius => "celsius",
             Unit::Watts => "watts",
+            Unit::Cores => "cores",
         }
     }
 
@@ -101,12 +108,17 @@ impl Unit {
         Unit::ALL.into_iter().find(|u| u.key() == key)
     }
 
-    /// A value as the owner reads it, such as `37.5%`, `4.0 GiB`, `1.5 MiB/s`, `3d 4h 5m`, `52.0 °C` or `6.3 W`.
+    /// A value as the owner reads it, such as `37.5%`, `4.0 GiB` (or `48.5 MiB` below half a GiB), `1.5 MiB/s`,
+    /// `3d 4h 5m`, `52.0 °C`, `6.3 W` or `25 millicores` (or `1.25 cores` from one core up).
     pub fn format(self, value: f64) -> String {
-        const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+        const MIB: f64 = 1024.0 * 1024.0;
+        const GIB: f64 = 1024.0 * MIB;
         match self {
             Unit::Percent => format!("{value:.1}%"),
+            Unit::Bytes if value.abs() < GIB / 2.0 => format!("{:.1} MiB", value / MIB),
             Unit::Bytes => format!("{:.1} GiB", value / GIB),
+            Unit::Cores if value.abs() < 1.0 => format!("{:.0} millicores", value * 1000.0),
+            Unit::Cores => format!("{value:.2} cores"),
             Unit::BytesPerSecond => format_rate(value),
             Unit::Number => format!("{value:.2}"),
             Unit::Seconds => format_duration(value),
@@ -161,19 +173,22 @@ pub enum Section {
     Disk,
     Temperature,
     PowerEstimate,
+    /// An App's CPU and memory.
+    AppUsage,
     /// Series recorded before sections existed, until their next round puts them in their own.
     Other,
 }
 
 impl Section {
     /// Every section, in the order the overview shows them.
-    pub const ALL: [Section; 7] = [
+    pub const ALL: [Section; 8] = [
         Section::Cpu,
         Section::MemoryAndSwap,
         Section::Network,
         Section::Disk,
         Section::Temperature,
         Section::PowerEstimate,
+        Section::AppUsage,
         Section::Other,
     ];
 
@@ -186,6 +201,7 @@ impl Section {
             Section::Disk => "disk",
             Section::Temperature => "temperature",
             Section::PowerEstimate => "power_estimate",
+            Section::AppUsage => "app_usage",
             Section::Other => "other",
         }
     }
@@ -213,6 +229,7 @@ impl Section {
             Section::Disk => "Disk I/O",
             Section::Temperature => "Temperature",
             Section::PowerEstimate => "Power Estimate",
+            Section::AppUsage => "App CPU and memory",
             Section::Other => "Other",
         }
     }
@@ -404,4 +421,29 @@ fn capitalise(word: &str) -> String {
     chars.next().map_or(String::new(), |first| {
         first.to_uppercase().chain(chars).collect()
     })
+}
+
+/// An App's Series, under its own subject ([`crate::store::app_subject`]): CPU and memory summed over its Pods. Left
+/// out when metrics-server could not be read.
+pub fn app_series(app: &App) -> Vec<SeriesReading> {
+    let mut series = Vec::new();
+    if let Some(cores) = app.cpu_cores {
+        series.push(SeriesReading::new(
+            Section::AppUsage,
+            "cpu_cores",
+            "CPU",
+            Unit::Cores,
+            cores,
+        ));
+    }
+    if let Some(bytes) = app.memory_bytes {
+        series.push(SeriesReading::new(
+            Section::AppUsage,
+            "memory_bytes",
+            "Memory",
+            Unit::Bytes,
+            bytes,
+        ));
+    }
+    series
 }

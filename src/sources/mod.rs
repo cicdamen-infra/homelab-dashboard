@@ -1,10 +1,16 @@
 //! Sources: the app's only boundary to the outside world. Each one turns an external system into typed readings.
 
+mod kubernetes;
 mod machine;
 
 use std::fmt;
 use std::sync::Arc;
 
+pub use kubernetes::{
+    App, Application, ApplicationStatus, ClusterObjects, ContainerMetrics, KubeSource,
+    KubernetesReading, KubernetesSource, Owner, Pod, PodMetrics, ReadFuture, ResourceRef,
+    StatusField, apps_from_cluster_objects, parse_quantity,
+};
 pub use machine::{
     CoreTemperature, CpuTemperature, DiskThroughput, LoadAverage, NetworkInterface,
     NetworkThroughput, PowerEstimate, ProcMachineSource, Swap, UsageDetail,
@@ -58,4 +64,5 @@ pub trait MachineSource: Send + Sync {
 #[derive(Clone)]
 pub struct Sources {
     pub machine: Arc<dyn MachineSource>,
+    pub kubernetes: Arc<dyn KubernetesSource>,
 }

@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::level::Level;
 use crate::series::{CPU_PERCENT, MEMORY_TOTAL_BYTES, MEMORY_USED_BYTES, Section, Unit};
-use crate::store::{MACHINE, RAW_FOR, Round, SeriesInfo, section_source};
+use crate::sources::KubernetesReading;
+use crate::store::{
+    APPS_SNAPSHOT, KUBERNETES, MACHINE, RAW_FOR, Round, SeriesInfo, app_subject, section_source,
+};
 use crate::{COLLECT_EVERY, Shared};
 
 pub(crate) fn router(shared: Arc<Shared>) -> Router {
@@ -61,7 +64,7 @@ struct SeriesResponse {
 ///
 /// Answers `{"subject", "metric", "label", "unit", "t": [ms, ...], "v": [value, ...]}`, where `t` holds Unix
 /// milliseconds, oldest first, and `unit` is `percent`, `bytes`, `bytes_per_second`, `number`, `seconds`,
-/// `celsius` or `watts`; 404 for a Series never recorded, 400 for a bad range.
+/// `celsius`, `watts` or `cores`; 404 for a Series never recorded, 400 for a bad range.
 async fn series(
     State(shared): State<Arc<Shared>>,
     Path((subject, metric)): Path<(String, String)>,
@@ -115,12 +118,14 @@ const NO_VALUE: &str = "–";
 async fn overview(State(shared): State<Arc<Shared>>) -> Html<String> {
     let refresh = COLLECT_EVERY.as_secs();
     let machine = machine_card(&shared);
+    let apps = apps_section(&shared);
     Html(format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <meta http-equiv=\"refresh\" content=\"{refresh}\"><title>Homelab</title>\
          <link rel=\"stylesheet\" href=\"/static/uplot.css\"><style>{STYLE}</style></head><body>\
          <h1>Homelab</h1><section><h2>Machine</h2>{machine}</section>\
+         <section class=\"apps\"><h2>Apps</h2>{apps}</section>\
          <script src=\"/static/uplot.js\"></script><script>{SPARKLINES_JS}</script></body></html>"
     ))
 }
@@ -181,7 +186,8 @@ fn sparkline(
     };
     let shown = value.map_or(NO_VALUE.to_string(), |v| series.unit.format(v));
     let src = format!(
-        "/api/series/{subject}/{}?from={from}&to={to}&step=60",
+        "/api/series/{}/{}?from={from}&to={to}&step=60",
+        path_segment(subject),
         series.metric
     );
     format!(
@@ -282,6 +288,104 @@ fn machine_card(shared: &Shared) -> String {
         shown(MEMORY_USED_BYTES, Unit::Bytes),
         shown(MEMORY_TOTAL_BYTES, Unit::Bytes),
     )
+}
+
+/// Every App with its Status, its Pod count and its CPU and memory sparklines, then the Pods no App owns. When the
+/// Kubernetes source failed in the latest round, only that and when the Apps were last read.
+fn apps_section(shared: &Shared) -> String {
+    let mut out = String::new();
+    let snapshot = shared
+        .store
+        .snapshot::<KubernetesReading>(APPS_SNAPSHOT)
+        .unwrap();
+    let read_at = snapshot
+        .as_ref()
+        .map_or("never".to_string(), |(at, _)| at.to_string());
+    let read_at = format!("<p class=\"read-at\">Last read {read_at}</p>");
+    // The last good round's Statuses would look current, so only say when that was.
+    if let Some(reason) = shared.store.source_error(KUBERNETES).unwrap() {
+        return format!(
+            "<p class=\"unavailable\">Apps unavailable: {}</p>{read_at}",
+            escape(&reason)
+        );
+    }
+    if let Some(reason) = shared
+        .store
+        .source_error(&section_source(KUBERNETES, Section::AppUsage))
+        .unwrap()
+    {
+        out.push_str(&format!(
+            "<p class=\"unavailable\">{} unavailable: {}</p>",
+            Section::AppUsage.title(),
+            escape(&reason)
+        ));
+    }
+    out.push_str(&read_at);
+    let Some((at, reading)) = snapshot else {
+        return out;
+    };
+
+    let window = sparkline_window(shared);
+    for app in &reading.apps {
+        let subject = app_subject(&app.name);
+        let latest = shared.store.latest_round(&subject).unwrap();
+        // Only this round's values: an App whose metrics are missing now shows none rather than old ones.
+        let latest = latest.filter(|round| round.at == at);
+        let level = app.level();
+        out.push_str(&format!(
+            "<section class=\"group app\"><h3>{}</h3>\
+             <p class=\"status {}\" data-level=\"{}\">{}, {}</p><p class=\"pods\">{}</p>\
+             <div class=\"sparklines\">",
+            escape(&app.name),
+            level.css_class(),
+            level.key(),
+            escape(&app.sync),
+            escape(&app.health),
+            count(app.pods.len(), "Pod"),
+        ));
+        for series in shared.store.series_of(&subject).unwrap() {
+            out.push_str(&sparkline(&subject, &series, latest.as_ref(), window));
+        }
+        out.push_str("</div></section>");
+    }
+
+    let unowned = &reading.unowned_pods;
+    if !unowned.is_empty() {
+        let total = |of: fn(&crate::sources::Pod) -> Option<f64>| -> f64 {
+            unowned.iter().filter_map(of).sum()
+        };
+        out.push_str(&format!(
+            "<p class=\"unowned\">Not in any App: {}, using {} and {}</p>",
+            count(unowned.len(), "Pod"),
+            Unit::Cores.format(total(|p| p.cpu_cores)),
+            Unit::Bytes.format(total(|p| p.memory_bytes)),
+        ));
+    }
+    out
+}
+
+/// `1 Pod`, `2 Pods`.
+fn count(n: usize, what: &str) -> String {
+    if n == 1 {
+        format!("1 {what}")
+    } else {
+        format!("{n} {what}s")
+    }
+}
+
+/// Text as one segment of a URL path: anything but ASCII letters, digits, `-`, `_`, `.` and `~` percent-encoded, so
+/// a subject such as `app/agents` stays one segment.
+fn path_segment(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 /// uPlot (MIT), vendored in `static/vendor/uplot/` and built into the binary so the image needs no other files.

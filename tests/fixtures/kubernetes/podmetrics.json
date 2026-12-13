@@ -1,0 +1,234 @@
+[
+  {
+    "metadata": {
+      "name": "agent-sandbox-controller-777499d6c4-rl6d5",
+      "namespace": "agent-sandbox-system"
+    },
+    "containers": [
+      {
+        "name": "agent-sandbox-controller",
+        "usage": {
+          "cpu": "1783776n",
+          "memory": "20548Ki"
+        }
+      }
+    ]
+  },
+  {
+    "metadata": {
+      "name": "agent-personal",
+      "namespace": "agents"
+    },
+    "containers": [
+      {
+        "name": "t3",
+        "usage": {
+          "cpu": "14228792n",
+          "memory": "465576Ki"
+        }
+      },
+      {
+        "name": "tailscale",
+        "usage": {
+          "cpu": "11180312n",
+          "memory": "68480Ki"
+        }
+      }
+    ]
+  },
+  {
+    "metadata": {
+      "name": "argocd-application-controller-0",
+      "namespace": "argocd"
+    },
+    "containers": [
+      {
+        "name": "argocd-application-controller",
+        "usage": {
+          "cpu": "3806076n",
+          "memory": "224024Ki"
+        }
+      }
+    ]
+  },
+  {
+    "metadata": {
+      "name": "argocd-applicationset-controller-b7669f646-bp7qn",
+      "namespace": "argocd"
+    },
+    "containers": [
+      {
+        "name": "argocd-applicationset-controller",
+        "usage": {
+          "cpu": "477286n",
+          "memory": "21872Ki"
+        }
+      }
+    ]
+  },
+  {
+    "metadata": {
+      "name": "argocd-dex-server-569b757-hn8ck",
+      "namespace": "argocd"
+    },
+    "containers": [
+      {
+        "name": "dex",
+        "usage": {
+          "cpu": "48288n",
+          "memory": "27588Ki"
+        }
+      }
+    ]
+  },
+  {
+    "metadata": {
+      "name": "argocd-notifications-controller-58ff87546-9vbzz",
+      "namespace": "argocd"
+    },
+    "containers": [
+      {
+        "name": "argocd-notifications-controller",
+        "usage": {
+          "cpu": "370354n",
+          "memory": "20912Ki"
+        }
+      }
+    ]
+  },
+  {
+    "metadata": {
+      "name": "argocd-redis-b9496d8bf-2fpp9",
+      "namespace": "argocd"
+    },
+    "containers": [
+      {
+        "name": "redis",
+        "usage": {
+          "cpu": "11775749n",
+          "memory": "5484Ki"
+        }
+      }
+    ]
+  },
+  {
+    "metadata": {
+      "name": "argocd-repo-server-7996d8c6b4-b6gjt",
+      "namespace": "argocd"
+    },
+    "containers": [
+      {
+        "name": "argocd-repo-server",
+        "usage": {
+          "cpu": "908683n",
+          "memory": "60600Ki"
+        }
+      }
+    ]
+  },
+  {
+    "metadata": {
+      "name": "argocd-server-76755b46f8-bsgcn",
+      "namespace": "argocd"
+    },
+    "containers": [
+      {
+        "name": "argocd-server",
+        "usage": {
+          "cpu": "843162n",
+          "memory": "44392Ki"
+        }
+      }
+    ]
+  },
+  {
+    "metadata": {
+      "name": "dashboard-765b7d9f55-dnpgq",
+      "namespace": "homelab-dashboard"
+    },
+    "containers": [
+      {
+        "name": "dashboard",
+        "usage": {
+          "cpu": "1729789n",
+          "memory": "4208Ki"
+        }
+      }
+    ]
+  },
+  {
+    "metadata": {
+      "name": "coredns-c4dbffb5f-7th4c",
+      "namespace": "kube-system"
+    },
+    "containers": [
+      {
+        "name": "coredns",
+        "usage": {
+          "cpu": "4430499n",
+          "memory": "22384Ki"
+        }
+      }
+    ]
+  },
+  {
+    "metadata": {
+      "name": "local-path-provisioner-5c4dc5d66d-dv5wc",
+      "namespace": "kube-system"
+    },
+    "containers": [
+      {
+        "name": "local-path-provisioner",
+        "usage": {
+          "cpu": "478585n",
+          "memory": "24700Ki"
+        }
+      }
+    ]
+  },
+  {
+    "metadata": {
+      "name": "metrics-server-786d997795-zn5z9",
+      "namespace": "kube-system"
+    },
+    "containers": [
+      {
+        "name": "metrics-server",
+        "usage": {
+          "cpu": "6995852n",
+          "memory": "29500Ki"
+        }
+      }
+    ]
+  },
+  {
+    "metadata": {
+      "name": "traefik-7c875ccbd8-8fb6h",
+      "namespace": "kube-system"
+    },
+    "containers": [
+      {
+        "name": "traefik",
+        "usage": {
+          "cpu": "428461n",
+          "memory": "57044Ki"
+        }
+      }
+    ]
+  },
+  {
+    "metadata": {
+      "name": "booker-74d5f99f-4nkwh",
+      "namespace": "padel-booker"
+    },
+    "containers": [
+      {
+        "name": "booker",
+        "usage": {
+          "cpu": "6344622n",
+          "memory": "48976Ki"
+        }
+      }
+    ]
+  }
+]

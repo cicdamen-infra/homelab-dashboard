@@ -1,0 +1,977 @@
+[
+  {
+    "metadata": {
+      "name": "agent-sandbox-controller-777499d6c4-rl6d5",
+      "namespace": "agent-sandbox-system",
+      "uid": "605962c8-e6e2-45c7-b302-20f94b09a393",
+      "ownerReferences": [
+        {
+          "apiVersion": "apps/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "ReplicaSet",
+          "name": "agent-sandbox-controller-777499d6c4",
+          "uid": "64267ca0-9bf4-43c3-8e1e-4d39cf7b580f"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "agent-sandbox-controller",
+          "resources": {}
+        }
+      ]
+    },
+    "status": {
+      "phase": "Running",
+      "containerStatuses": [
+        {
+          "name": "agent-sandbox-controller",
+          "ready": true,
+          "restartCount": 0,
+          "state": {
+            "running": {
+              "reason": null
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "github-token-1797106221-5pkhv",
+      "namespace": "agents-ops",
+      "uid": "f4eb5b8f-22c2-4684-a448-c0445c135a0c",
+      "ownerReferences": [
+        {
+          "apiVersion": "batch/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "Job",
+          "name": "github-token-1797106221",
+          "uid": "cb3e8348-d4e7-47d6-a80f-dc36691124ba"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "mint",
+          "resources": {
+            "limits": {
+              "memory": "128Mi"
+            },
+            "requests": {
+              "cpu": "10m",
+              "memory": "32Mi"
+            }
+          }
+        }
+      ]
+    },
+    "status": {
+      "phase": "Failed",
+      "containerStatuses": [
+        {
+          "name": "mint",
+          "ready": false,
+          "restartCount": 0,
+          "state": {
+            "terminated": {
+              "reason": "Error"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "github-token-1797106221-bmwnv",
+      "namespace": "agents-ops",
+      "uid": "f6791a63-815d-4b52-9c73-65a813553f5a",
+      "ownerReferences": [
+        {
+          "apiVersion": "batch/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "Job",
+          "name": "github-token-1797106221",
+          "uid": "cb3e8348-d4e7-47d6-a80f-dc36691124ba"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "mint",
+          "resources": {
+            "limits": {
+              "memory": "128Mi"
+            },
+            "requests": {
+              "cpu": "10m",
+              "memory": "32Mi"
+            }
+          }
+        }
+      ]
+    },
+    "status": {
+      "phase": "Failed",
+      "containerStatuses": [
+        {
+          "name": "mint",
+          "ready": false,
+          "restartCount": 0,
+          "state": {
+            "terminated": {
+              "reason": "Error"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "github-token-1797106221-bqxxd",
+      "namespace": "agents-ops",
+      "uid": "0482e517-f162-4ead-8e1b-d2fa7888bdcc",
+      "ownerReferences": [
+        {
+          "apiVersion": "batch/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "Job",
+          "name": "github-token-1797106221",
+          "uid": "cb3e8348-d4e7-47d6-a80f-dc36691124ba"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "mint",
+          "resources": {
+            "limits": {
+              "memory": "128Mi"
+            },
+            "requests": {
+              "cpu": "10m",
+              "memory": "32Mi"
+            }
+          }
+        }
+      ]
+    },
+    "status": {
+      "phase": "Failed",
+      "containerStatuses": [
+        {
+          "name": "mint",
+          "ready": false,
+          "restartCount": 0,
+          "state": {
+            "terminated": {
+              "reason": "Error"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "github-token-29953140-l4jnf",
+      "namespace": "agents-ops",
+      "uid": "9bb1896d-5e99-4930-88e2-7ed00e6230e2",
+      "ownerReferences": [
+        {
+          "apiVersion": "batch/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "Job",
+          "name": "github-token-29953140",
+          "uid": "c8939ade-3b9a-4701-877e-1b674d9d5822"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "mint",
+          "resources": {
+            "limits": {
+              "memory": "128Mi"
+            },
+            "requests": {
+              "cpu": "10m",
+              "memory": "32Mi"
+            }
+          }
+        }
+      ]
+    },
+    "status": {
+      "phase": "Succeeded",
+      "containerStatuses": [
+        {
+          "name": "mint",
+          "ready": false,
+          "restartCount": 0,
+          "state": {
+            "terminated": {
+              "reason": "Completed"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "roll-sandboxes-vxvnm",
+      "namespace": "agents-ops",
+      "uid": "599bffd0-cdcc-4ced-8e73-95dff79a080e",
+      "ownerReferences": [
+        {
+          "apiVersion": "batch/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "Job",
+          "name": "roll-sandboxes",
+          "uid": "e9c69a72-25fe-4a5c-a644-480cebf690a3"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "roll",
+          "resources": {
+            "limits": {
+              "memory": "128Mi"
+            },
+            "requests": {
+              "cpu": "10m",
+              "memory": "32Mi"
+            }
+          }
+        }
+      ]
+    },
+    "status": {
+      "phase": "Succeeded",
+      "containerStatuses": [
+        {
+          "name": "roll",
+          "ready": false,
+          "restartCount": 0,
+          "state": {
+            "terminated": {
+              "reason": "Completed"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "agent-personal",
+      "namespace": "agents",
+      "uid": "dc6cfcbb-706b-4f00-80c0-99339fa1df6b",
+      "ownerReferences": [
+        {
+          "apiVersion": "agents.x-k8s.io/v1beta1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "Sandbox",
+          "name": "agent-personal",
+          "uid": "7f6a7fb6-7c1e-4835-a494-ada4d93dfbc5"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "t3",
+          "resources": {
+            "limits": {
+              "memory": "5Gi"
+            },
+            "requests": {
+              "cpu": "500m",
+              "memory": "1Gi"
+            }
+          }
+        }
+      ]
+    },
+    "status": {
+      "phase": "Running",
+      "containerStatuses": [
+        {
+          "name": "t3",
+          "ready": true,
+          "restartCount": 0,
+          "state": {
+            "running": {
+              "reason": null
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "argocd-application-controller-0",
+      "namespace": "argocd",
+      "uid": "24abc5f1-29e2-4d24-bb7a-ba304d3122be",
+      "ownerReferences": [
+        {
+          "apiVersion": "apps/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "StatefulSet",
+          "name": "argocd-application-controller",
+          "uid": "cf0534b3-85af-4133-b638-8270c22a115a"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "argocd-application-controller",
+          "resources": {}
+        }
+      ]
+    },
+    "status": {
+      "phase": "Running",
+      "containerStatuses": [
+        {
+          "name": "argocd-application-controller",
+          "ready": true,
+          "restartCount": 0,
+          "state": {
+            "running": {
+              "reason": null
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "argocd-applicationset-controller-b7669f646-bp7qn",
+      "namespace": "argocd",
+      "uid": "8b1ded1c-16fa-44a6-9771-baf209c4d2f7",
+      "ownerReferences": [
+        {
+          "apiVersion": "apps/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "ReplicaSet",
+          "name": "argocd-applicationset-controller-b7669f646",
+          "uid": "18547bac-62f3-4c7f-891a-82518acc63d5"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "argocd-applicationset-controller",
+          "resources": {}
+        }
+      ]
+    },
+    "status": {
+      "phase": "Running",
+      "containerStatuses": [
+        {
+          "name": "argocd-applicationset-controller",
+          "ready": true,
+          "restartCount": 0,
+          "state": {
+            "running": {
+              "reason": null
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "argocd-dex-server-569b757-hn8ck",
+      "namespace": "argocd",
+      "uid": "bfdac88a-8591-461f-8880-f2bfd78497d4",
+      "ownerReferences": [
+        {
+          "apiVersion": "apps/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "ReplicaSet",
+          "name": "argocd-dex-server-569b757",
+          "uid": "fa0a83b9-1281-4ce2-9717-e5b84b519e69"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "dex",
+          "resources": {}
+        }
+      ]
+    },
+    "status": {
+      "phase": "Running",
+      "containerStatuses": [
+        {
+          "name": "dex",
+          "ready": true,
+          "restartCount": 0,
+          "state": {
+            "running": {
+              "reason": null
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "argocd-notifications-controller-58ff87546-9vbzz",
+      "namespace": "argocd",
+      "uid": "5bb65d69-4a4f-481c-b5a2-32d40ceb6f78",
+      "ownerReferences": [
+        {
+          "apiVersion": "apps/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "ReplicaSet",
+          "name": "argocd-notifications-controller-58ff87546",
+          "uid": "a31f80be-309a-420b-af75-d8810f064c6f"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "argocd-notifications-controller",
+          "resources": {}
+        }
+      ]
+    },
+    "status": {
+      "phase": "Running",
+      "containerStatuses": [
+        {
+          "name": "argocd-notifications-controller",
+          "ready": true,
+          "restartCount": 0,
+          "state": {
+            "running": {
+              "reason": null
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "argocd-redis-b9496d8bf-2fpp9",
+      "namespace": "argocd",
+      "uid": "026ecd62-84b9-4647-9632-4566d72d7955",
+      "ownerReferences": [
+        {
+          "apiVersion": "apps/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "ReplicaSet",
+          "name": "argocd-redis-b9496d8bf",
+          "uid": "0ffe7ee8-7deb-438e-a0dd-41dd932ffe8e"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "redis",
+          "resources": {}
+        }
+      ]
+    },
+    "status": {
+      "phase": "Running",
+      "containerStatuses": [
+        {
+          "name": "redis",
+          "ready": true,
+          "restartCount": 0,
+          "state": {
+            "running": {
+              "reason": null
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "argocd-repo-server-7996d8c6b4-b6gjt",
+      "namespace": "argocd",
+      "uid": "a6ac1714-2c60-40c0-996c-2350140b0eda",
+      "ownerReferences": [
+        {
+          "apiVersion": "apps/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "ReplicaSet",
+          "name": "argocd-repo-server-7996d8c6b4",
+          "uid": "be36b35b-6bbf-415c-bccf-09ef8fbbe9ae"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "argocd-repo-server",
+          "resources": {}
+        }
+      ]
+    },
+    "status": {
+      "phase": "Running",
+      "containerStatuses": [
+        {
+          "name": "argocd-repo-server",
+          "ready": true,
+          "restartCount": 0,
+          "state": {
+            "running": {
+              "reason": null
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "argocd-server-76755b46f8-bsgcn",
+      "namespace": "argocd",
+      "uid": "3b9eac2f-9108-4160-a1e4-92511455173c",
+      "ownerReferences": [
+        {
+          "apiVersion": "apps/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "ReplicaSet",
+          "name": "argocd-server-76755b46f8",
+          "uid": "d519853d-3b88-4843-9051-bfd36681dbaf"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "argocd-server",
+          "resources": {}
+        }
+      ]
+    },
+    "status": {
+      "phase": "Running",
+      "containerStatuses": [
+        {
+          "name": "argocd-server",
+          "ready": true,
+          "restartCount": 0,
+          "state": {
+            "running": {
+              "reason": null
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "dashboard-765b7d9f55-dnpgq",
+      "namespace": "homelab-dashboard",
+      "uid": "ce147a1b-d90e-4835-bf38-3809ae9d0815",
+      "ownerReferences": [
+        {
+          "apiVersion": "apps/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "ReplicaSet",
+          "name": "dashboard-765b7d9f55",
+          "uid": "5d439b0a-59b4-40fe-8ed4-6a755dd0538a"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "dashboard",
+          "resources": {
+            "limits": {
+              "memory": "128Mi"
+            },
+            "requests": {
+              "cpu": "20m",
+              "memory": "32Mi"
+            }
+          }
+        }
+      ]
+    },
+    "status": {
+      "phase": "Running",
+      "containerStatuses": [
+        {
+          "name": "dashboard",
+          "ready": true,
+          "restartCount": 0,
+          "state": {
+            "running": {
+              "reason": null
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "coredns-c4dbffb5f-7th4c",
+      "namespace": "kube-system",
+      "uid": "e7aaf346-77b4-4eb3-9f93-8e2121402c94",
+      "ownerReferences": [
+        {
+          "apiVersion": "apps/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "ReplicaSet",
+          "name": "coredns-c4dbffb5f",
+          "uid": "6d09e4e4-1798-4519-ba36-3fc90e4c25ed"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "coredns",
+          "resources": {
+            "limits": {
+              "memory": "170Mi"
+            },
+            "requests": {
+              "cpu": "100m",
+              "memory": "70Mi"
+            }
+          }
+        }
+      ]
+    },
+    "status": {
+      "phase": "Running",
+      "containerStatuses": [
+        {
+          "name": "coredns",
+          "ready": true,
+          "restartCount": 0,
+          "state": {
+            "running": {
+              "reason": null
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "helm-install-traefik-crd-ktc76",
+      "namespace": "kube-system",
+      "uid": "47896f46-15c4-4a07-9215-34adad0871e9",
+      "ownerReferences": [
+        {
+          "apiVersion": "batch/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "Job",
+          "name": "helm-install-traefik-crd",
+          "uid": "9c11db82-b200-4018-85d0-4289d3c09657"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "helm",
+          "resources": {
+            "limits": {
+              "cpu": "32",
+              "memory": "32G"
+            },
+            "requests": {
+              "cpu": "100m",
+              "memory": "10M"
+            }
+          }
+        }
+      ]
+    },
+    "status": {
+      "phase": "Succeeded",
+      "containerStatuses": [
+        {
+          "name": "helm",
+          "ready": false,
+          "restartCount": 0,
+          "state": {
+            "terminated": {
+              "reason": "Completed"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "helm-install-traefik-kr59w",
+      "namespace": "kube-system",
+      "uid": "decb5a67-588b-468e-a15b-c9aec03faeb6",
+      "ownerReferences": [
+        {
+          "apiVersion": "batch/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "Job",
+          "name": "helm-install-traefik",
+          "uid": "ad7bb395-d1f6-455b-bbd2-0d492605b8ab"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "helm",
+          "resources": {
+            "limits": {
+              "cpu": "32",
+              "memory": "32G"
+            },
+            "requests": {
+              "cpu": "100m",
+              "memory": "10M"
+            }
+          }
+        }
+      ]
+    },
+    "status": {
+      "phase": "Succeeded",
+      "containerStatuses": [
+        {
+          "name": "helm",
+          "ready": false,
+          "restartCount": 0,
+          "state": {
+            "terminated": {
+              "reason": "Completed"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "local-path-provisioner-5c4dc5d66d-dv5wc",
+      "namespace": "kube-system",
+      "uid": "42f3fd42-f9e3-4bd1-8892-7f291ecd768a",
+      "ownerReferences": [
+        {
+          "apiVersion": "apps/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "ReplicaSet",
+          "name": "local-path-provisioner-5c4dc5d66d",
+          "uid": "8fcf686d-af5b-4f9b-a1a9-c8f114b4d590"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "local-path-provisioner",
+          "resources": {}
+        }
+      ]
+    },
+    "status": {
+      "phase": "Running",
+      "containerStatuses": [
+        {
+          "name": "local-path-provisioner",
+          "ready": true,
+          "restartCount": 0,
+          "state": {
+            "running": {
+              "reason": null
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "metrics-server-786d997795-zn5z9",
+      "namespace": "kube-system",
+      "uid": "eb66a2c3-7a22-4078-b9fb-63508ac44ec9",
+      "ownerReferences": [
+        {
+          "apiVersion": "apps/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "ReplicaSet",
+          "name": "metrics-server-786d997795",
+          "uid": "5af7885e-1fab-4191-ad82-142c66fb41c9"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "metrics-server",
+          "resources": {
+            "requests": {
+              "cpu": "100m",
+              "memory": "70Mi"
+            }
+          }
+        }
+      ]
+    },
+    "status": {
+      "phase": "Running",
+      "containerStatuses": [
+        {
+          "name": "metrics-server",
+          "ready": true,
+          "restartCount": 0,
+          "state": {
+            "running": {
+              "reason": null
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "traefik-7c875ccbd8-8fb6h",
+      "namespace": "kube-system",
+      "uid": "7a52a0f8-230e-4736-b240-ab9e0f691cec",
+      "ownerReferences": [
+        {
+          "apiVersion": "apps/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "ReplicaSet",
+          "name": "traefik-7c875ccbd8",
+          "uid": "0dc3ed51-c11e-4ee4-adb3-f8740dd721a6"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "traefik",
+          "resources": {}
+        }
+      ]
+    },
+    "status": {
+      "phase": "Running",
+      "containerStatuses": [
+        {
+          "name": "traefik",
+          "ready": true,
+          "restartCount": 0,
+          "state": {
+            "running": {
+              "reason": null
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "booker-74d5f99f-4nkwh",
+      "namespace": "padel-booker",
+      "uid": "2714cd42-e7e1-41c5-afa0-f2530b187e39",
+      "ownerReferences": [
+        {
+          "apiVersion": "apps/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "ReplicaSet",
+          "name": "booker-74d5f99f",
+          "uid": "b7dcbab1-bb16-4bf7-99fb-14b019f69212"
+        }
+      ]
+    },
+    "spec": {
+      "containers": [
+        {
+          "name": "booker",
+          "resources": {
+            "limits": {
+              "memory": "1536Mi"
+            },
+            "requests": {
+              "cpu": "100m",
+              "memory": "256Mi"
+            }
+          }
+        }
+      ]
+    },
+    "status": {
+      "phase": "Running",
+      "containerStatuses": [
+        {
+          "name": "booker",
+          "ready": true,
+          "restartCount": 0,
+          "state": {
+            "running": {
+              "reason": null
+            }
+          }
+        }
+      ]
+    }
+  }
+]
