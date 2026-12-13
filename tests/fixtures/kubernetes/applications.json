@@ -1,0 +1,993 @@
+[
+  {
+    "metadata": {
+      "name": "agent-sandbox",
+      "namespace": "argocd"
+    },
+    "status": {
+      "sync": {
+        "status": "Synced"
+      },
+      "health": {
+        "status": "Healthy"
+      },
+      "resources": [
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "Namespace",
+          "namespace": null,
+          "name": "agent-sandbox-system"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "Service",
+          "namespace": "agent-sandbox-system",
+          "name": "agent-sandbox-controller"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ServiceAccount",
+          "namespace": "agent-sandbox-system",
+          "name": "agent-sandbox-controller"
+        },
+        {
+          "group": "apiextensions.k8s.io",
+          "version": "v1",
+          "kind": "CustomResourceDefinition",
+          "namespace": null,
+          "name": "sandboxclaims.extensions.agents.x-k8s.io"
+        },
+        {
+          "group": "apiextensions.k8s.io",
+          "version": "v1",
+          "kind": "CustomResourceDefinition",
+          "namespace": null,
+          "name": "sandboxes.agents.x-k8s.io"
+        },
+        {
+          "group": "apiextensions.k8s.io",
+          "version": "v1",
+          "kind": "CustomResourceDefinition",
+          "namespace": null,
+          "name": "sandboxtemplates.extensions.agents.x-k8s.io"
+        },
+        {
+          "group": "apiextensions.k8s.io",
+          "version": "v1",
+          "kind": "CustomResourceDefinition",
+          "namespace": null,
+          "name": "sandboxwarmpools.extensions.agents.x-k8s.io"
+        },
+        {
+          "group": "apps",
+          "version": "v1",
+          "kind": "Deployment",
+          "namespace": "agent-sandbox-system",
+          "name": "agent-sandbox-controller"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "ClusterRole",
+          "namespace": null,
+          "name": "agent-sandbox-controller"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "ClusterRole",
+          "namespace": null,
+          "name": "agent-sandbox-controller-extensions"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "ClusterRoleBinding",
+          "namespace": null,
+          "name": "agent-sandbox-controller"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "ClusterRoleBinding",
+          "namespace": null,
+          "name": "agent-sandbox-controller-extensions"
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "agents",
+      "namespace": "argocd"
+    },
+    "status": {
+      "sync": {
+        "status": "Synced"
+      },
+      "health": {
+        "status": "Healthy"
+      },
+      "resources": [
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ConfigMap",
+          "namespace": "agents-ops",
+          "name": "mint-github-token-mk2mf7httf"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ConfigMap",
+          "namespace": "agents-ops",
+          "name": "roll-sandboxes-dfk6468fkf"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ConfigMap",
+          "namespace": "agents",
+          "name": "github-gh"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ConfigMap",
+          "namespace": "agents",
+          "name": "sandbox-cleanup"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ConfigMap",
+          "namespace": "agents",
+          "name": "sandbox-profile"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ConfigMap",
+          "namespace": "agents",
+          "name": "tailscale-serve"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "LimitRange",
+          "namespace": "agents",
+          "name": "agents"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "Namespace",
+          "namespace": null,
+          "name": "agents"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "Namespace",
+          "namespace": null,
+          "name": "agents-ops"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ResourceQuota",
+          "namespace": "agents",
+          "name": "agents"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ServiceAccount",
+          "namespace": "agents-ops",
+          "name": "github-token-minter"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ServiceAccount",
+          "namespace": "agents-ops",
+          "name": "sandbox-roller"
+        },
+        {
+          "group": "agents.x-k8s.io",
+          "version": "v1beta1",
+          "kind": "Sandbox",
+          "namespace": "agents",
+          "name": "agent-personal"
+        },
+        {
+          "group": "batch",
+          "version": "v1",
+          "kind": "CronJob",
+          "namespace": "agents-ops",
+          "name": "github-token"
+        },
+        {
+          "group": "batch",
+          "version": "v1",
+          "kind": "Job",
+          "namespace": "agents-ops",
+          "name": "roll-sandboxes"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "NetworkPolicy",
+          "namespace": "agents",
+          "name": "allow-dns"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "NetworkPolicy",
+          "namespace": "agents",
+          "name": "allow-internet-egress"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "NetworkPolicy",
+          "namespace": "agents",
+          "name": "default-deny"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "Role",
+          "namespace": "agents",
+          "name": "github-token-minter"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "Role",
+          "namespace": "agents",
+          "name": "sandbox-roller"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "RoleBinding",
+          "namespace": "agents",
+          "name": "github-token-minter"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "RoleBinding",
+          "namespace": "agents",
+          "name": "sandbox-roller"
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "argocd",
+      "namespace": "argocd"
+    },
+    "status": {
+      "sync": {
+        "status": "Synced"
+      },
+      "health": {
+        "status": "Healthy"
+      },
+      "resources": [
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ConfigMap",
+          "namespace": "argocd",
+          "name": "argocd-cm"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ConfigMap",
+          "namespace": "argocd",
+          "name": "argocd-cmd-params-cm"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ConfigMap",
+          "namespace": "argocd",
+          "name": "argocd-gpg-keys-cm"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ConfigMap",
+          "namespace": "argocd",
+          "name": "argocd-notifications-cm"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ConfigMap",
+          "namespace": "argocd",
+          "name": "argocd-rbac-cm"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ConfigMap",
+          "namespace": "argocd",
+          "name": "argocd-ssh-known-hosts-cm"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ConfigMap",
+          "namespace": "argocd",
+          "name": "argocd-tls-certs-cm"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "Service",
+          "namespace": "argocd",
+          "name": "argocd-applicationset-controller"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "Service",
+          "namespace": "argocd",
+          "name": "argocd-dex-server"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "Service",
+          "namespace": "argocd",
+          "name": "argocd-metrics"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "Service",
+          "namespace": "argocd",
+          "name": "argocd-notifications-controller-metrics"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "Service",
+          "namespace": "argocd",
+          "name": "argocd-redis"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "Service",
+          "namespace": "argocd",
+          "name": "argocd-repo-server"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "Service",
+          "namespace": "argocd",
+          "name": "argocd-server"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "Service",
+          "namespace": "argocd",
+          "name": "argocd-server-metrics"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ServiceAccount",
+          "namespace": "argocd",
+          "name": "argocd-application-controller"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ServiceAccount",
+          "namespace": "argocd",
+          "name": "argocd-applicationset-controller"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ServiceAccount",
+          "namespace": "argocd",
+          "name": "argocd-dex-server"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ServiceAccount",
+          "namespace": "argocd",
+          "name": "argocd-notifications-controller"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ServiceAccount",
+          "namespace": "argocd",
+          "name": "argocd-redis"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ServiceAccount",
+          "namespace": "argocd",
+          "name": "argocd-repo-server"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "ServiceAccount",
+          "namespace": "argocd",
+          "name": "argocd-server"
+        },
+        {
+          "group": "apiextensions.k8s.io",
+          "version": "v1",
+          "kind": "CustomResourceDefinition",
+          "namespace": null,
+          "name": "applications.argoproj.io"
+        },
+        {
+          "group": "apiextensions.k8s.io",
+          "version": "v1",
+          "kind": "CustomResourceDefinition",
+          "namespace": null,
+          "name": "applicationsets.argoproj.io"
+        },
+        {
+          "group": "apiextensions.k8s.io",
+          "version": "v1",
+          "kind": "CustomResourceDefinition",
+          "namespace": null,
+          "name": "appprojects.argoproj.io"
+        },
+        {
+          "group": "apps",
+          "version": "v1",
+          "kind": "Deployment",
+          "namespace": "argocd",
+          "name": "argocd-applicationset-controller"
+        },
+        {
+          "group": "apps",
+          "version": "v1",
+          "kind": "Deployment",
+          "namespace": "argocd",
+          "name": "argocd-dex-server"
+        },
+        {
+          "group": "apps",
+          "version": "v1",
+          "kind": "Deployment",
+          "namespace": "argocd",
+          "name": "argocd-notifications-controller"
+        },
+        {
+          "group": "apps",
+          "version": "v1",
+          "kind": "Deployment",
+          "namespace": "argocd",
+          "name": "argocd-redis"
+        },
+        {
+          "group": "apps",
+          "version": "v1",
+          "kind": "Deployment",
+          "namespace": "argocd",
+          "name": "argocd-repo-server"
+        },
+        {
+          "group": "apps",
+          "version": "v1",
+          "kind": "Deployment",
+          "namespace": "argocd",
+          "name": "argocd-server"
+        },
+        {
+          "group": "apps",
+          "version": "v1",
+          "kind": "StatefulSet",
+          "namespace": "argocd",
+          "name": "argocd-application-controller"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "Ingress",
+          "namespace": "argocd",
+          "name": "argocd"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "NetworkPolicy",
+          "namespace": "argocd",
+          "name": "argocd-application-controller-network-policy"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "NetworkPolicy",
+          "namespace": "argocd",
+          "name": "argocd-applicationset-controller-network-policy"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "NetworkPolicy",
+          "namespace": "argocd",
+          "name": "argocd-dex-server-network-policy"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "NetworkPolicy",
+          "namespace": "argocd",
+          "name": "argocd-notifications-controller-network-policy"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "NetworkPolicy",
+          "namespace": "argocd",
+          "name": "argocd-redis-network-policy"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "NetworkPolicy",
+          "namespace": "argocd",
+          "name": "argocd-repo-server-network-policy"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "NetworkPolicy",
+          "namespace": "argocd",
+          "name": "argocd-server-network-policy"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "ClusterRole",
+          "namespace": null,
+          "name": "argocd-application-controller"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "ClusterRole",
+          "namespace": null,
+          "name": "argocd-applicationset-controller"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "ClusterRole",
+          "namespace": null,
+          "name": "argocd-server"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "ClusterRoleBinding",
+          "namespace": null,
+          "name": "argocd-application-controller"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "ClusterRoleBinding",
+          "namespace": null,
+          "name": "argocd-applicationset-controller"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "ClusterRoleBinding",
+          "namespace": null,
+          "name": "argocd-server"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "Role",
+          "namespace": "argocd",
+          "name": "argocd-application-controller"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "Role",
+          "namespace": "argocd",
+          "name": "argocd-applicationset-controller"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "Role",
+          "namespace": "argocd",
+          "name": "argocd-dex-server"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "Role",
+          "namespace": "argocd",
+          "name": "argocd-notifications-controller"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "Role",
+          "namespace": "argocd",
+          "name": "argocd-redis"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "Role",
+          "namespace": "argocd",
+          "name": "argocd-server"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "RoleBinding",
+          "namespace": "argocd",
+          "name": "argocd-application-controller"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "RoleBinding",
+          "namespace": "argocd",
+          "name": "argocd-applicationset-controller"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "RoleBinding",
+          "namespace": "argocd",
+          "name": "argocd-dex-server"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "RoleBinding",
+          "namespace": "argocd",
+          "name": "argocd-notifications-controller"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "RoleBinding",
+          "namespace": "argocd",
+          "name": "argocd-redis"
+        },
+        {
+          "group": "rbac.authorization.k8s.io",
+          "version": "v1",
+          "kind": "RoleBinding",
+          "namespace": "argocd",
+          "name": "argocd-server"
+        },
+        {
+          "group": "traefik.io",
+          "version": "v1alpha1",
+          "kind": "Middleware",
+          "namespace": "argocd",
+          "name": "tailscale-only"
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "gvisor",
+      "namespace": "argocd"
+    },
+    "status": {
+      "sync": {
+        "status": "Synced"
+      },
+      "health": {
+        "status": "Healthy"
+      },
+      "resources": [
+        {
+          "group": "node.k8s.io",
+          "version": "v1",
+          "kind": "RuntimeClass",
+          "namespace": null,
+          "name": "gvisor"
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "homelab-dashboard",
+      "namespace": "argocd"
+    },
+    "status": {
+      "sync": {
+        "status": "Synced"
+      },
+      "health": {
+        "status": "Healthy"
+      },
+      "resources": [
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "Namespace",
+          "namespace": null,
+          "name": "homelab-dashboard"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "PersistentVolumeClaim",
+          "namespace": "homelab-dashboard",
+          "name": "dashboard-data"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "Service",
+          "namespace": "homelab-dashboard",
+          "name": "dashboard"
+        },
+        {
+          "group": "apps",
+          "version": "v1",
+          "kind": "Deployment",
+          "namespace": "homelab-dashboard",
+          "name": "dashboard"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "Ingress",
+          "namespace": "homelab-dashboard",
+          "name": "dashboard"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "NetworkPolicy",
+          "namespace": "homelab-dashboard",
+          "name": "dashboard"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "NetworkPolicy",
+          "namespace": "homelab-dashboard",
+          "name": "default-deny"
+        },
+        {
+          "group": "traefik.io",
+          "version": "v1alpha1",
+          "kind": "Middleware",
+          "namespace": "homelab-dashboard",
+          "name": "tailscale-only"
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "padel-booker",
+      "namespace": "argocd"
+    },
+    "status": {
+      "sync": {
+        "status": "Synced"
+      },
+      "health": {
+        "status": "Healthy"
+      },
+      "resources": [
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "Namespace",
+          "namespace": null,
+          "name": "padel-booker"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "PersistentVolumeClaim",
+          "namespace": "padel-booker",
+          "name": "booker-data"
+        },
+        {
+          "group": null,
+          "version": "v1",
+          "kind": "Service",
+          "namespace": "padel-booker",
+          "name": "booker"
+        },
+        {
+          "group": "apps",
+          "version": "v1",
+          "kind": "Deployment",
+          "namespace": "padel-booker",
+          "name": "booker"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "Ingress",
+          "namespace": "padel-booker",
+          "name": "booker"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "NetworkPolicy",
+          "namespace": "padel-booker",
+          "name": "allow-dns"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "NetworkPolicy",
+          "namespace": "padel-booker",
+          "name": "booker"
+        },
+        {
+          "group": "networking.k8s.io",
+          "version": "v1",
+          "kind": "NetworkPolicy",
+          "namespace": "padel-booker",
+          "name": "default-deny"
+        },
+        {
+          "group": "traefik.io",
+          "version": "v1alpha1",
+          "kind": "Middleware",
+          "namespace": "padel-booker",
+          "name": "tailscale-only"
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "root",
+      "namespace": "argocd"
+    },
+    "status": {
+      "sync": {
+        "status": "Synced"
+      },
+      "health": {
+        "status": "Healthy"
+      },
+      "resources": [
+        {
+          "group": "argoproj.io",
+          "version": "v1alpha1",
+          "kind": "Application",
+          "namespace": "argocd",
+          "name": "agent-sandbox"
+        },
+        {
+          "group": "argoproj.io",
+          "version": "v1alpha1",
+          "kind": "Application",
+          "namespace": "argocd",
+          "name": "agents"
+        },
+        {
+          "group": "argoproj.io",
+          "version": "v1alpha1",
+          "kind": "Application",
+          "namespace": "argocd",
+          "name": "argocd"
+        },
+        {
+          "group": "argoproj.io",
+          "version": "v1alpha1",
+          "kind": "Application",
+          "namespace": "argocd",
+          "name": "gvisor"
+        },
+        {
+          "group": "argoproj.io",
+          "version": "v1alpha1",
+          "kind": "Application",
+          "namespace": "argocd",
+          "name": "homelab-dashboard"
+        },
+        {
+          "group": "argoproj.io",
+          "version": "v1alpha1",
+          "kind": "Application",
+          "namespace": "argocd",
+          "name": "padel-booker"
+        },
+        {
+          "group": "argoproj.io",
+          "version": "v1alpha1",
+          "kind": "Application",
+          "namespace": "argocd",
+          "name": "storage"
+        },
+        {
+          "group": "argoproj.io",
+          "version": "v1alpha1",
+          "kind": "Application",
+          "namespace": "argocd",
+          "name": "traefik"
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "storage",
+      "namespace": "argocd"
+    },
+    "status": {
+      "sync": {
+        "status": "Synced"
+      },
+      "health": {
+        "status": "Healthy"
+      },
+      "resources": [
+        {
+          "group": "storage.k8s.io",
+          "version": "v1",
+          "kind": "StorageClass",
+          "namespace": null,
+          "name": "local-path-retain"
+        }
+      ]
+    }
+  },
+  {
+    "metadata": {
+      "name": "traefik",
+      "namespace": "argocd"
+    },
+    "status": {
+      "sync": {
+        "status": "Synced"
+      },
+      "health": {
+        "status": "Healthy"
+      },
+      "resources": [
+        {
+          "group": "helm.cattle.io",
+          "version": "v1",
+          "kind": "HelmChartConfig",
+          "namespace": "kube-system",
+          "name": "traefik"
+        }
+      ]
+    }
+  }
+]
