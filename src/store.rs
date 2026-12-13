@@ -27,6 +27,14 @@ pub fn app_subject(app: &str) -> String {
     format!("app/{app}")
 }
 
+/// The name of the SMART source, under which its status is recorded and its self-assessment kept. Its Series are the
+/// Machine's.
+pub const SMART: &str = "smart";
+
+/// Where the SMART source's Series start among the Machine's, so the page shows them after the Machine source's own
+/// in a shared section (the SSD after the CPU in Temperature), though the two Sources store them apart.
+pub const SMART_POSITIONS_FROM: usize = 1000;
+
 /// The name under which a section of a subject records its own status, when it can fail on its own while the rest of
 /// its Source answers (the Machine's Temperature and Power Estimate). Its status lives beside the Sources' own in
 /// [`Store::record_source_status`], as part of the current snapshot rather than the numeric history.
@@ -145,6 +153,18 @@ impl Store {
         at: Timestamp,
         series: &[SeriesReading],
     ) -> Result<(), StoreError> {
+        self.record_from_position(subject, at, 0, series)
+    }
+
+    /// [`Store::record`], for one Source of a subject that several Sources record into: its Series take the
+    /// positions from `first_position` on, so they keep their place beside the other Sources' Series.
+    pub fn record_from_position(
+        &self,
+        subject: &str,
+        at: Timestamp,
+        first_position: usize,
+        series: &[SeriesReading],
+    ) -> Result<(), StoreError> {
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction()?;
         {
@@ -164,7 +184,7 @@ impl Store {
                     s.metric,
                     s.label,
                     s.unit.key(),
-                    position as i64,
+                    (first_position + position) as i64,
                     s.section.key(),
                     s.threshold.map(Threshold::key),
                 ])?;
@@ -200,6 +220,22 @@ impl Store {
             at: timestamp(at_ms),
             values,
         }))
+    }
+
+    /// When `metric` of `subject` was last recorded, if it ever was (and is still kept).
+    pub fn last_recorded(
+        &self,
+        subject: &str,
+        metric: &str,
+    ) -> Result<Option<Timestamp>, StoreError> {
+        let at_ms: Option<i64> = self.db.lock().unwrap().query_row(
+            "SELECT max(at_ms) FROM (
+                 SELECT max(at_ms) AS at_ms FROM readings WHERE subject = ?1 AND metric = ?2
+                 UNION ALL SELECT max(at_ms) FROM minutes WHERE subject = ?1 AND metric = ?2)",
+            params![subject, metric],
+            |row| row.get(0),
+        )?;
+        Ok(at_ms.map(timestamp))
     }
 
     /// Every series of a subject, in the order the page shows them.

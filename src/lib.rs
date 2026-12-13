@@ -15,9 +15,13 @@ use clock::Clock;
 use jiff::{SignedDuration, Timestamp};
 use series::Section;
 use sources::{
-    KubernetesReading, MachineReading, RootBreakdown, SourceError, Sources, StorageSpace,
+    DriveHealth, KubernetesReading, MachineReading, RootBreakdown, SourceError, Sources,
+    StorageSpace,
 };
-use store::{APPS_SNAPSHOT, KUBERNETES, MACHINE, Store, StoreError, app_subject, section_source};
+use store::{
+    APPS_SNAPSHOT, KUBERNETES, MACHINE, SMART, SMART_POSITIONS_FROM, Store, StoreError,
+    app_subject, section_source,
+};
 
 /// How often the collector asks every Source for readings.
 pub const COLLECT_EVERY: Duration = Duration::from_secs(10);
@@ -77,17 +81,24 @@ impl Dashboard {
     /// count as finished, so the health endpoint notices if that keeps happening.
     pub async fn collect_once(&self) {
         let at = self.shared.clock.now();
-        let (machine, kubernetes) =
-            tokio::join!(self.collect_machine(at), self.collect_kubernetes(at),);
-        let stored = [("Machine", machine), ("Kubernetes", kubernetes)]
-            .into_iter()
-            .fold(true, |stored, (source, result)| match result {
-                Ok(()) => stored,
-                Err(e) => {
-                    eprintln!("collector round: {source} not stored: {e}");
-                    false
-                }
-            });
+        let (machine, kubernetes, smart) = tokio::join!(
+            self.collect_machine(at),
+            self.collect_kubernetes(at),
+            self.collect_smart(at),
+        );
+        let stored = [
+            ("Machine", machine),
+            ("Kubernetes", kubernetes),
+            ("SMART", smart),
+        ]
+        .into_iter()
+        .fold(true, |stored, (source, result)| match result {
+            Ok(()) => stored,
+            Err(e) => {
+                eprintln!("collector round: {source} not stored: {e}");
+                false
+            }
+        });
         let finished = self
             .blocking(move |s| {
                 s.store.average_and_clean_up(s.clock.now())?;
@@ -123,6 +134,18 @@ impl Dashboard {
         let breakdown = self.shared.latest_breakdown.lock().unwrap().clone();
         self.blocking(move |s| s.store_machine(at, reading, space, breakdown))
             .await
+    }
+
+    /// Read the host's SMART export (a blocking file read, so on the blocking pool) and store it.
+    async fn collect_smart(&self, at: Timestamp) -> Result<(), String> {
+        let shared = self.shared.clone();
+        let read = async move {
+            tokio::task::spawn_blocking(move || shared.sources.smart.read())
+                .await
+                .unwrap_or_else(|e| Err(SourceError(format!("reading panicked: {e}"))))
+        };
+        let reading = within_timeout(read).await;
+        self.blocking(move |s| s.store_smart(at, reading)).await
     }
 
     /// Ask the Kubernetes API for the Apps and store them.
@@ -294,6 +317,29 @@ impl Shared {
                 self.store.record_source_status(KUBERNETES, at, None)
             }
             Err(e) => self.store.record_source_status(KUBERNETES, at, Some(&e.0)),
+        }
+    }
+
+    /// Store Drive Health: its Series are the Machine's (placed after the Machine source's own, see
+    /// [`SMART_POSITIONS_FROM`]), and the self-assessment is kept as a snapshot.
+    fn store_smart(
+        &self,
+        at: Timestamp,
+        reading: Result<DriveHealth, SourceError>,
+    ) -> Result<(), StoreError> {
+        match reading {
+            Ok(health) => {
+                self.store.record_from_position(
+                    MACHINE,
+                    at,
+                    SMART_POSITIONS_FROM,
+                    &series::drive_health_series(&health),
+                )?;
+                self.store
+                    .put_snapshot(SMART, health.read_at, &health.self_assessment)?;
+                self.store.record_source_status(SMART, at, None)
+            }
+            Err(e) => self.store.record_source_status(SMART, at, Some(&e.0)),
         }
     }
 }

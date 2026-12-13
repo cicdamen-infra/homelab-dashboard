@@ -1,14 +1,16 @@
 //! Series: the numbers the dashboard keeps history for. Every Series the collector records is stored, served by the
 //! JSON API and drawn as a sparkline on the overview, in its [`Section`], with no further code.
 //!
-//! To add a Series of the Machine: add a field to the reading it comes from and its parsing in the Source, then push
-//! one [`SeriesReading`] for it in that reading's function here: [`machine_series`] for the Machine source,
-//! [`storage_series`] and [`breakdown_series`] for the Storage source's two readings. Those are the only places a
-//! Machine Series is named (its metric), labelled, put in a section and given a unit, and, with
-//! [`SeriesReading::with_threshold`], given the [`Threshold`] past which the overview shows it amber or red. A Series
-//! that also gets a 7-day chart is listed in [`Section::week_charts`]. A part of the Machine that can fail on its own
-//! (so its section shows "unavailable" while the rest renders) is listed in [`machine_section_errors`], or for
-//! Storage recorded by the collector (`Shared::store_machine` in `lib.rs`) as its sections' statuses.
+//! To add a Series of the Machine: add a field to the reading of the Source it comes from (and its parsing there),
+//! then push one [`SeriesReading`] for it in that Source's function here: [`machine_series`] for the Machine source,
+//! [`storage_series`] and [`breakdown_series`] for the Storage source's two readings, [`drive_health_series`] for
+//! the SMART source (the SSD's Temperature and Drive Health). Those are the only places a Machine Series is named
+//! (its metric), labelled, put in a section and given a unit, and, with [`SeriesReading::with_threshold`], given
+//! the [`Threshold`] past which the overview shows it amber or red. A Series that also gets a 7-day chart is listed
+//! in [`Section::week_charts`]. A part of the Machine source that can fail on its own (so its section shows
+//! "unavailable" while the rest renders) is listed in [`machine_section_errors`]; Storage's sections are recorded
+//! by the collector (`Shared::store_machine` in `lib.rs`); a section that comes from a Source of its own names it
+//! in [`Section::own_source`].
 //!
 //! An App's Series are named in [`app_series`], under the subject [`crate::store::app_subject`]; the overview shows
 //! every Series an App has on its card.
@@ -18,7 +20,8 @@ use std::fmt::Write;
 use serde::Serialize;
 
 use crate::level::Threshold;
-use crate::sources::{App, MachineReading, RootBreakdown, SourceError, StorageSpace};
+use crate::sources::{App, DriveHealth, MachineReading, RootBreakdown, SourceError, StorageSpace};
+use crate::store::SMART;
 
 /// One reading of a Series: its value at one moment, with how to show it.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,10 +82,14 @@ pub enum Unit {
     Watts,
     /// CPU cores, as Kubernetes counts them (1000 millicores to a core).
     Cores,
+    /// A length of time in whole hours, such as power-on hours.
+    Hours,
+    /// A whole number of events, such as an error counter.
+    Count,
 }
 
 impl Unit {
-    const ALL: [Unit; 8] = [
+    const ALL: [Unit; 10] = [
         Unit::Percent,
         Unit::Bytes,
         Unit::BytesPerSecond,
@@ -91,6 +98,8 @@ impl Unit {
         Unit::Celsius,
         Unit::Watts,
         Unit::Cores,
+        Unit::Hours,
+        Unit::Count,
     ];
 
     /// The unit's key in the store, the same as its name in the JSON API.
@@ -104,6 +113,8 @@ impl Unit {
             Unit::Celsius => "celsius",
             Unit::Watts => "watts",
             Unit::Cores => "cores",
+            Unit::Hours => "hours",
+            Unit::Count => "count",
         }
     }
 
@@ -112,7 +123,7 @@ impl Unit {
     }
 
     /// A value as the owner reads it, such as `37.5%`, `4.0 GiB` (or `48.5 MiB` below half a GiB), `1.5 MiB/s`,
-    /// `3d 4h 5m`, `52.0 °C`, `6.3 W` or `25 millicores` (or `1.25 cores` from one core up).
+    /// `3d 4h 5m`, `52.0 °C`, `6.3 W`, `25 millicores` (or `1.25 cores` from one core up), `15468 h` or `0`.
     pub fn format(self, value: f64) -> String {
         const MIB: f64 = 1024.0 * 1024.0;
         const GIB: f64 = 1024.0 * MIB;
@@ -127,6 +138,8 @@ impl Unit {
             Unit::Seconds => format_duration(value),
             Unit::Celsius => format!("{value:.1} °C"),
             Unit::Watts => format!("{value:.1} W"),
+            Unit::Hours => format!("{value:.0} h"),
+            Unit::Count => format!("{value:.0}"),
         }
     }
 }
@@ -180,6 +193,8 @@ pub enum Section {
     Storage,
     /// What fills `/`, from the Storage source's slow measurement.
     StorageBreakdown,
+    /// The SSD's Drive Health, from the SMART source.
+    DriveHealth,
     /// An App's CPU and memory.
     AppUsage,
     /// Series recorded before sections existed, until their next round puts them in their own.
@@ -188,7 +203,7 @@ pub enum Section {
 
 impl Section {
     /// Every section, in the order the overview shows them.
-    pub const ALL: [Section; 10] = [
+    pub const ALL: [Section; 11] = [
         Section::Cpu,
         Section::MemoryAndSwap,
         Section::Network,
@@ -197,11 +212,12 @@ impl Section {
         Section::PowerEstimate,
         Section::Storage,
         Section::StorageBreakdown,
+        Section::DriveHealth,
         Section::AppUsage,
         Section::Other,
     ];
 
-    /// The section's key in the store. Also names the section's own status: see [`Section::status_source`].
+    /// The section's key in the store. Also names the section's own status: see [`crate::store::section_source`].
     pub(crate) fn key(self) -> &'static str {
         match self {
             Section::Cpu => "cpu",
@@ -212,6 +228,7 @@ impl Section {
             Section::PowerEstimate => "power_estimate",
             Section::Storage => "storage",
             Section::StorageBreakdown => "storage_breakdown",
+            Section::DriveHealth => "drive_health",
             Section::AppUsage => "app_usage",
             Section::Other => "other",
         }
@@ -219,6 +236,15 @@ impl Section {
 
     pub(crate) fn from_key(key: &str) -> Option<Self> {
         Section::ALL.into_iter().find(|s| s.key() == key)
+    }
+
+    /// The Source whose status is this section's, when the section has a Source of its own rather than being part of
+    /// its subject's: Drive Health comes from SMART, which fails or answers apart from the rest of the Machine.
+    pub fn own_source(self) -> Option<&'static str> {
+        match self {
+            Section::DriveHealth => Some(SMART),
+            _ => None,
+        }
     }
 
     /// What the owner must know to read the section right, shown under its heading.
@@ -255,6 +281,7 @@ impl Section {
             Section::Storage => "Storage",
             Section::StorageBreakdown => "What fills /",
             Section::AppUsage => "App CPU and memory",
+            Section::DriveHealth => "Drive Health",
             Section::Other => "Other",
         }
     }
@@ -487,6 +514,65 @@ pub fn storage_series(space: &StorageSpace) -> Vec<SeriesReading> {
             Unit::Bytes,
             bytes as f64,
         ));
+    }
+    series
+}
+
+/// The SSD's Temperature: a Machine Series in the Temperature section, but from the SMART source.
+pub const SSD_TEMPERATURE: &str = "ssd_temperature_celsius";
+
+/// The Source a Series comes from, when that is not its section's: the SSD's Temperature sits with the CPU's but
+/// comes from SMART, so it shows "unavailable" on its own when SMART fails.
+pub fn series_own_source(metric: &str) -> Option<&'static str> {
+    (metric == SSD_TEMPERATURE).then_some(SMART)
+}
+
+/// Every Series in one reading of the SSD's SMART data, in the order the overview shows them: its Temperature (in
+/// the Temperature section), then its Drive Health. A value the drive doesn't report is left out. The
+/// self-assessment is not a number, so it is not a Series; the collector keeps it as a snapshot.
+pub fn drive_health_series(health: &DriveHealth) -> Vec<SeriesReading> {
+    let mut series = Vec::new();
+    if let Some(celsius) = health.temperature_celsius {
+        series.push(SeriesReading::new(
+            Section::Temperature,
+            SSD_TEMPERATURE,
+            "SSD",
+            Unit::Celsius,
+            celsius,
+        ));
+    }
+    if let Some(hours) = health.power_on_hours {
+        series.push(SeriesReading::new(
+            Section::DriveHealth,
+            "ssd_power_on_hours",
+            "Power-on hours",
+            Unit::Hours,
+            hours,
+        ));
+    }
+    if let Some(percent) = health.remaining_life_percent {
+        series.push(
+            SeriesReading::new(
+                Section::DriveHealth,
+                "ssd_remaining_life_percent",
+                "Remaining life (vendor attribute, unverified)",
+                Unit::Percent,
+                percent,
+            )
+            .with_threshold(Threshold::RemainingLife),
+        );
+    }
+    for counter in &health.error_counters {
+        series.push(
+            SeriesReading::new(
+                Section::DriveHealth,
+                format!("ssd_error_counter_{}", counter.attribute),
+                counter.label(),
+                Unit::Count,
+                counter.count as f64,
+            )
+            .with_threshold(Threshold::ErrorCounter),
+        );
     }
     series
 }
