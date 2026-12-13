@@ -16,6 +16,17 @@ use crate::series::{Section, SeriesReading, Unit};
 /// The subject under which the Machine's readings are stored, and the name of its Source.
 pub const MACHINE: &str = "machine";
 
+/// The name of the Kubernetes source, under which it records its status.
+pub const KUBERNETES: &str = "kubernetes";
+
+/// The key of the Apps' snapshot: a [`crate::sources::KubernetesReading`], every App with its Status and Pods.
+pub const APPS_SNAPSHOT: &str = "apps";
+
+/// The subject under which an App's Series are stored, such as `app/agents`.
+pub fn app_subject(app: &str) -> String {
+    format!("app/{app}")
+}
+
 /// The name under which a section of a subject records its own status, when it can fail on its own while the rest of
 /// its Source answers (the Machine's Temperature and Power Estimate). Its status lives beside the Sources' own in
 /// [`Store::record_source_status`], as part of the current snapshot rather than the numeric history.
@@ -117,7 +128,9 @@ impl Store {
                  source TEXT PRIMARY KEY,
                  at_ms  INTEGER NOT NULL,
                  error  TEXT
-             );",
+             );
+             -- The current snapshot: non-numeric state (such as Statuses and Pod lists), latest only, as JSON.
+             CREATE TABLE IF NOT EXISTS snapshots (key TEXT PRIMARY KEY, at_ms INTEGER NOT NULL, json TEXT NOT NULL);",
         )?;
         add_column(&db, "series", "section", "TEXT NOT NULL DEFAULT 'other'")?;
         add_column(&db, "series", "threshold", "TEXT")?;
@@ -294,6 +307,51 @@ impl Store {
             params![source, at.as_millisecond(), error],
         )?;
         Ok(())
+    }
+
+    /// Keep `value` as the current snapshot under `key`, taken at `at`, replacing the one before.
+    pub fn put_snapshot<T: serde::Serialize>(
+        &self,
+        key: &str,
+        at: Timestamp,
+        value: &T,
+    ) -> Result<(), StoreError> {
+        let json = serde_json::to_string(value)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        self.db.lock().unwrap().execute(
+            "INSERT INTO snapshots (key, at_ms, json) VALUES (?1, ?2, ?3)
+             ON CONFLICT (key) DO UPDATE SET at_ms = excluded.at_ms, json = excluded.json",
+            params![key, at.as_millisecond(), json],
+        )?;
+        Ok(())
+    }
+
+    /// The current snapshot under `key` and when it was taken, or `None` if there is none.
+    pub fn snapshot<T: serde::de::DeserializeOwned>(
+        &self,
+        key: &str,
+    ) -> Result<Option<(Timestamp, T)>, StoreError> {
+        let row: Option<(i64, String)> = self
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT at_ms, json FROM snapshots WHERE key = ?1",
+                params![key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        row.map(|(at_ms, json)| {
+            let value = serde_json::from_str(&json).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    2,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?;
+            Ok((timestamp(at_ms), value))
+        })
+        .transpose()
     }
 
     /// Why a Source failed in its latest round, or `None` if it answered (or never ran).

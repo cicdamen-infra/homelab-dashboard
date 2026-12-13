@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use homelab_dashboard::Dashboard;
 use homelab_dashboard::clock::SystemClock;
-use homelab_dashboard::sources::{ProcMachineSource, Sources};
+use homelab_dashboard::sources::{KubeSource, ProcMachineSource, Sources};
 use homelab_dashboard::store::Store;
 
 fn setting(name: &str, default: &str) -> String {
@@ -27,6 +27,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Store::open(&db_path).map_err(|e| format!("cannot open {}: {e}", db_path.display()))?;
     let sources = Sources {
         machine: Arc::new(ProcMachineSource::new(&host_root)),
+        kubernetes: Arc::new(KubeSource::in_cluster()),
     };
     let app = Dashboard::new(sources, store, Arc::new(SystemClock));
 

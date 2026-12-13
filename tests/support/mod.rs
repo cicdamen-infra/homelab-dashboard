@@ -9,9 +9,10 @@ use axum::http::{Request, StatusCode};
 use homelab_dashboard::Dashboard;
 use homelab_dashboard::clock::ManualClock;
 use homelab_dashboard::sources::{
-    CoreTemperature, CpuTemperature, DiskThroughput, LoadAverage, MachineReading, MachineSource,
-    Memory, NetworkInterface, NetworkThroughput, PowerEstimate, SourceError, Sources, Swap,
-    UsageDetail,
+    ClusterObjects, CoreTemperature, CpuTemperature, DiskThroughput, KubernetesReading,
+    KubernetesSource, LoadAverage, MachineReading, MachineSource, Memory, NetworkInterface,
+    NetworkThroughput, PowerEstimate, ReadFuture, SourceError, Sources, Swap, UsageDetail,
+    apps_from_cluster_objects,
 };
 use homelab_dashboard::store::Store;
 use http_body_util::BodyExt;
@@ -104,10 +105,120 @@ pub fn power() -> PowerEstimate {
     }
 }
 
+/// A Kubernetes source that stands in for the API: it returns whatever cluster objects the test last gave it, turned
+/// into Apps by the real mapping. An empty cluster until told otherwise.
+pub struct FakeKubernetes(Mutex<Result<ClusterObjects, SourceError>>);
+
+impl FakeKubernetes {
+    pub fn set(&self, next: Result<ClusterObjects, SourceError>) {
+        *self.0.lock().unwrap() = next;
+    }
+}
+
+impl KubernetesSource for FakeKubernetes {
+    fn read(&self) -> ReadFuture<'_, KubernetesReading> {
+        let objects = self.0.lock().unwrap().clone();
+        Box::pin(async move { objects.map(|o| apps_from_cluster_objects(&o)) })
+    }
+}
+
+pub fn empty_cluster() -> ClusterObjects {
+    ClusterObjects {
+        applications: Vec::new(),
+        pods: Vec::new(),
+        owners: Vec::new(),
+        pod_metrics: Ok(Vec::new()),
+    }
+}
+
+/// An Argo CD Application with its Status, deploying `resources`: (`apiVersion`, kind, namespace, name), with
+/// namespace `""` for a cluster-scoped resource.
+pub fn application(
+    name: &str,
+    sync: &str,
+    health: &str,
+    resources: &[(&str, &str, &str, &str)],
+) -> homelab_dashboard::sources::Application {
+    let resources: Vec<_> = resources
+        .iter()
+        .map(|(api_version, kind, namespace, name)| {
+            let (group, version) = api_version.rsplit_once('/').unwrap_or(("", api_version));
+            serde_json::json!({
+                "group": (!group.is_empty()).then_some(group),
+                "version": version,
+                "kind": kind,
+                "namespace": (!namespace.is_empty()).then_some(namespace),
+                "name": name,
+            })
+        })
+        .collect();
+    from_json(serde_json::json!({
+        "metadata": {"name": name, "namespace": "argocd"},
+        "status": {"sync": {"status": sync}, "health": {"status": health}, "resources": resources},
+    }))
+}
+
+/// A running, ready Pod owned (as controller) by `owner`: (`apiVersion`, kind, name). Its owner reference carries
+/// the uid `uid-<kind>-<name>`, as [`owner`] gives its objects.
+pub fn pod(
+    namespace: &str,
+    name: &str,
+    owner: (&str, &str, &str),
+) -> k8s_openapi::api::core::v1::Pod {
+    from_json(serde_json::json!({
+        "metadata": {"namespace": namespace, "name": name, "ownerReferences": [owner_reference(owner)]},
+        "spec": {"containers": [{"name": "main"}]},
+        "status": {"phase": "Running", "containerStatuses": [{
+            "name": "main", "ready": true, "restartCount": 0, "image": "x", "imageID": "x",
+        }]},
+    }))
+}
+
+/// An object between a Pod and an App's resource, such as a ReplicaSet, itself owned by `owner`.
+pub fn owner(
+    kind: &str,
+    namespace: &str,
+    name: &str,
+    owner: (&str, &str, &str),
+) -> homelab_dashboard::sources::Owner {
+    from_json(serde_json::json!({
+        "kind": kind,
+        "metadata": {
+            "namespace": namespace, "name": name, "uid": format!("uid-{kind}-{name}"),
+            "ownerReferences": [owner_reference(owner)],
+        },
+    }))
+}
+
+fn owner_reference((api_version, kind, name): (&str, &str, &str)) -> serde_json::Value {
+    serde_json::json!({
+        "apiVersion": api_version, "kind": kind, "name": name, "controller": true,
+        "uid": format!("uid-{kind}-{name}"),
+    })
+}
+
+/// metrics-server's reading of a Pod with one container using `cpu` and `memory` (Kubernetes quantities).
+pub fn pod_metrics(
+    namespace: &str,
+    name: &str,
+    cpu: &str,
+    memory: &str,
+) -> homelab_dashboard::sources::PodMetrics {
+    from_json(serde_json::json!({
+        "metadata": {"namespace": namespace, "name": name},
+        "containers": [{"name": "main", "usage": {"cpu": cpu, "memory": memory}}],
+    }))
+}
+
+fn from_json<T: serde::de::DeserializeOwned>(json: serde_json::Value) -> T {
+    serde_json::from_value(json).unwrap()
+}
+
 pub struct Harness {
     pub app: Dashboard,
     pub clock: Arc<ManualClock>,
     pub machine: Arc<FakeMachine>,
+    pub kubernetes: Arc<FakeKubernetes>,
 }
 
 pub fn start() -> Timestamp {
@@ -121,9 +232,11 @@ pub fn harness() -> Harness {
         11 * GIB,
         7 * GIB,
     )))));
+    let kubernetes = Arc::new(FakeKubernetes(Mutex::new(Ok(empty_cluster()))));
     let app = Dashboard::new(
         Sources {
             machine: machine.clone(),
+            kubernetes: kubernetes.clone(),
         },
         Store::in_memory().unwrap(),
         clock.clone(),
@@ -132,6 +245,7 @@ pub fn harness() -> Harness {
         app,
         clock,
         machine,
+        kubernetes,
     }
 }
 

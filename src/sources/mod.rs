@@ -64,4 +64,5 @@ pub trait MachineSource: Send + Sync {
 #[derive(Clone)]
 pub struct Sources {
     pub machine: Arc<dyn MachineSource>,
+    pub kubernetes: Arc<dyn KubernetesSource>,
 }
