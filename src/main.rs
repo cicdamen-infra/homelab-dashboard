@@ -6,6 +6,9 @@
 //! - `HD_DB_PATH`: the SQLite file for history (default `/data/dashboard.sqlite`)
 //! - `HD_SMART_FILE`: the host's SMART export, `smartctl --json --all` output that a host timer rewrites every 5
 //!   minutes, for Drive Health and the SSD's Temperature (default `smart/smartctl.json` under `HD_HOST_ROOT`)
+//! - `HD_LIBVIRT_SOCKET`: libvirt's read-only socket, as mounted (default `/var/run/libvirt/libvirt-sock-ro`). It must
+//!   be a read-only one: a path whose file name ends in `-sock-ro`.
+//! - `HD_VIRSH`: the `virsh` to run (default `virsh`, found on `PATH`)
 
 use std::env;
 use std::path::PathBuf;
@@ -14,7 +17,8 @@ use std::sync::Arc;
 use homelab_dashboard::Dashboard;
 use homelab_dashboard::clock::SystemClock;
 use homelab_dashboard::sources::{
-    HostStorageSource, KubeSource, ProcMachineSource, SmartFileSource, Sources,
+    DEFAULT_LIBVIRT_SOCKET, HostStorageSource, KubeSource, ProcMachineSource, SmartFileSource,
+    Sources, VirshLibvirtSource,
 };
 use homelab_dashboard::store::Store;
 
@@ -29,6 +33,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db_path = PathBuf::from(setting("HD_DB_PATH", "/data/dashboard.sqlite"));
     let smart_file = env::var_os("HD_SMART_FILE")
         .map_or_else(|| host_root.join("smart/smartctl.json"), PathBuf::from);
+    let libvirt_socket = setting("HD_LIBVIRT_SOCKET", DEFAULT_LIBVIRT_SOCKET);
+    let virsh = setting("HD_VIRSH", "virsh");
     let clock = Arc::new(SystemClock);
 
     let store =
@@ -38,6 +44,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         kubernetes: Arc::new(KubeSource::in_cluster()),
         storage: Arc::new(HostStorageSource::new(&host_root)),
         smart: Arc::new(SmartFileSource::new(smart_file, clock.clone())),
+        libvirt: Arc::new(VirshLibvirtSource::new(
+            virsh,
+            &libvirt_socket,
+            clock.clone(),
+        )?),
     };
     let app = Dashboard::new(sources, store, clock);
 
@@ -47,7 +58,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let listener = tokio::net::TcpListener::bind(&listen).await?;
     eprintln!(
-        "homelab-dashboard listening on {listen}, host root {}, history in {}",
+        "homelab-dashboard listening on {listen}, host root {}, history in {}, libvirt at {libvirt_socket}",
         host_root.display(),
         db_path.display()
     );

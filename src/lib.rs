@@ -5,6 +5,7 @@ pub mod level;
 pub mod series;
 pub mod sources;
 pub mod store;
+pub mod vms;
 mod web;
 
 use std::sync::{Arc, Mutex};
@@ -22,6 +23,7 @@ use store::{
     APPS_SNAPSHOT, KUBERNETES, MACHINE, SMART, SMART_POSITIONS_FROM, Store, StoreError,
     app_subject, section_source,
 };
+use vms::{LIBVIRT, VMS_SNAPSHOT, VmListing, vm_subject};
 
 /// How often the collector asks every Source for readings.
 pub const COLLECT_EVERY: Duration = Duration::from_secs(10);
@@ -81,15 +83,17 @@ impl Dashboard {
     /// count as finished, so the health endpoint notices if that keeps happening.
     pub async fn collect_once(&self) {
         let at = self.shared.clock.now();
-        let (machine, kubernetes, smart) = tokio::join!(
+        let (machine, kubernetes, smart, libvirt) = tokio::join!(
             self.collect_machine(at),
             self.collect_kubernetes(at),
             self.collect_smart(at),
+            self.collect_libvirt(at),
         );
         let stored = [
             ("Machine", machine),
             ("Kubernetes", kubernetes),
             ("SMART", smart),
+            ("libvirt", libvirt),
         ]
         .into_iter()
         .fold(true, |stored, (source, result)| match result {
@@ -146,6 +150,18 @@ impl Dashboard {
         };
         let reading = within_timeout(read).await;
         self.blocking(move |s| s.store_smart(at, reading)).await
+    }
+
+    /// Ask libvirt for the VMs (it runs `virsh`, which blocks, so on the blocking pool) and store them.
+    async fn collect_libvirt(&self, at: Timestamp) -> Result<(), String> {
+        let shared = self.shared.clone();
+        let read = async move {
+            tokio::task::spawn_blocking(move || shared.sources.libvirt.read())
+                .await
+                .unwrap_or_else(|e| Err(SourceError(format!("reading panicked: {e}"))))
+        };
+        let reading = within_timeout(read).await;
+        self.blocking(move |s| s.store_libvirt(at, reading)).await
     }
 
     /// Ask the Kubernetes API for the Apps and store them.
@@ -293,6 +309,35 @@ impl Shared {
                 .record_source_status(source, at, error.as_deref())?;
         }
         Ok(())
+    }
+
+    /// Store the VMs: each running VM's Usage as Series under its own subject, and the list of VMs with their states
+    /// as the VMs' snapshot. When libvirt failed, the last snapshot stays and the VMs show as unavailable.
+    fn store_libvirt(
+        &self,
+        at: Timestamp,
+        reading: Result<Vec<sources::Vm>, SourceError>,
+    ) -> Result<(), StoreError> {
+        match reading {
+            Ok(vms) => {
+                for vm in &vms {
+                    if let Some(usage) = &vm.usage {
+                        self.store
+                            .record(&vm_subject(&vm.name), at, &series::vm_series(usage))?;
+                    }
+                }
+                let listing: Vec<_> = vms
+                    .into_iter()
+                    .map(|vm| VmListing {
+                        name: vm.name,
+                        state: vm.state,
+                    })
+                    .collect();
+                self.store.put_snapshot(VMS_SNAPSHOT, at, &listing)?;
+                self.store.record_source_status(LIBVIRT, at, None)
+            }
+            Err(e) => self.store.record_source_status(LIBVIRT, at, Some(&e.0)),
+        }
     }
 
     /// Store the Apps: each App's CPU and memory as Series, and the whole reading (Statuses and Pods) as the Apps'

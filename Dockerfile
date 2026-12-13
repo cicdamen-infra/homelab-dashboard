@@ -12,9 +12,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked --bin homelab-dashboard \
     && cp target/release/homelab-dashboard /usr/local/bin/
 
-# glibc and libgcc only, no shell. Runs as root on purpose: ADR-0002 gives the collector root to read
+# Debian rather than distroless, for virsh: the libvirt source runs `virsh --readonly domstats` against libvirt's
+# read-only socket (src/sources/libvirt/). Runs as root on purpose: ADR-0002 gives the collector root to read
 # host /proc and /sys (RAPL's energy counter is root-only).
-FROM gcr.io/distroless/cc-debian13
+FROM debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libvirt-clients \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/homelab-dashboard /usr/local/bin/homelab-dashboard
 # The binary's defaults (src/main.rs) fit the image: it serves on 8080 and keeps history in /data/dashboard.sqlite.
 EXPOSE 8080

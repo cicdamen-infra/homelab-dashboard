@@ -14,11 +14,12 @@ use crate::level::Level;
 use crate::series::{
     CPU_PERCENT, MEMORY_TOTAL_BYTES, MEMORY_USED_BYTES, Section, Unit, series_own_source,
 };
-use crate::sources::{KubernetesReading, SelfAssessment};
+use crate::sources::{KubernetesReading, SelfAssessment, VmState};
 use crate::store::{
     APPS_SNAPSHOT, KUBERNETES, MACHINE, MINUTES_FOR, RAW_FOR, Round, SMART, SeriesInfo,
     app_subject, section_source,
 };
+use crate::vms::{LIBVIRT, VMS_SNAPSHOT, VmListing, vm_subject};
 use crate::{COLLECT_EVERY, Shared};
 
 pub(crate) fn router(shared: Arc<Shared>) -> Router {
@@ -122,6 +123,7 @@ async fn overview(State(shared): State<Arc<Shared>>) -> Html<String> {
     let refresh = COLLECT_EVERY.as_secs();
     let machine = machine_card(&shared);
     let apps = apps_section(&shared);
+    let vms = vms(&shared);
     Html(format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
@@ -129,6 +131,7 @@ async fn overview(State(shared): State<Arc<Shared>>) -> Html<String> {
          <link rel=\"stylesheet\" href=\"/static/uplot.css\"><style>{STYLE}</style></head><body>\
          <h1>Homelab</h1><section><h2>Machine</h2>{machine}</section>\
          <section class=\"apps\"><h2>Apps</h2>{apps}</section>\
+         <section class=\"vms\"><h2>VMs</h2>{vms}</section>\
          <script src=\"/static/uplot.js\"></script><script>{SPARKLINES_JS}</script></body></html>"
     ))
 }
@@ -145,6 +148,8 @@ const STYLE: &str = "\
     .week-chart figcaption{font-size:.85rem}\
     .week-chart .chart{height:160px}\
     .unavailable{color:#b91c1c}\
+    .vm h3{font-size:1rem;margin:1.25rem 0 .5rem;border-bottom:1px solid #e5e7eb}\
+    .vm .state{font-weight:400;margin-left:.5rem}\
     .level-amber{color:#b45309;font-weight:600}\
     .level-red{color:#b91c1c;font-weight:700}";
 
@@ -441,6 +446,54 @@ fn count(n: usize, what: &str) -> String {
     } else {
         format!("{n} {what}s")
     }
+}
+
+/// Every VM with its state, red unless running, in the order libvirt lists them; running ones with sparklines of
+/// their Usage. Only "unavailable" when libvirt failed in the latest round: an older list could be wrong.
+fn vms(shared: &Shared) -> String {
+    if let Some(reason) = shared.store.source_error(LIBVIRT).unwrap() {
+        return format!(
+            "<p class=\"unavailable\">VMs unavailable: {}</p>",
+            escape(&reason)
+        );
+    }
+    let Some((read_at, vms)) = shared
+        .store
+        .snapshot::<Vec<VmListing>>(VMS_SNAPSHOT)
+        .unwrap()
+    else {
+        return "<p>Not read yet.</p>".to_string();
+    };
+    if vms.is_empty() {
+        return format!("<p>No VMs.</p><p class=\"read-at\">Last read {read_at}</p>");
+    }
+    let window = sparkline_window(shared);
+    let mut out = String::new();
+    for vm in vms {
+        let level = vm.state.level();
+        out.push_str(&format!(
+            "<article class=\"vm\" data-vm=\"{name}\"><h3>{name}<span class=\"state {}\" data-level=\"{}\">{}</span></h3>",
+            level.css_class(),
+            level.key(),
+            vm.state.label(),
+            name = escape(&vm.name),
+        ));
+        if vm.state == VmState::Running {
+            let subject = vm_subject(&vm.name);
+            let latest = shared.store.latest_round(&subject).unwrap();
+            out.push_str("<div class=\"sparklines\">");
+            for series in shared.store.series_of(&subject).unwrap() {
+                out.push_str(&sparkline(&subject, &series, latest.as_ref(), None, window));
+            }
+            out.push_str("</div>");
+        }
+        out.push_str("</article>");
+    }
+    out.push_str(&format!(
+        "<p class=\"note\">CPU is a share of the VM's own vCPUs; memory used is what it holds on the Machine.</p>\
+         <p class=\"read-at\">Last read {read_at}</p>"
+    ));
+    out
 }
 
 /// Text as one segment of a URL path: anything but ASCII letters, digits, `-`, `_`, `.` and `~` percent-encoded, so

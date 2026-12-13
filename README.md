@@ -20,5 +20,7 @@ Every push to `main` publishes `ghcr.io/cicdamen-infra/homelab-dashboard` for `l
 - the host's SMART export folder `/var/lib/homelab-dashboard/smart` mounted read-only at `smart/` under `HD_HOST_ROOT`, so the file is `HD_SMART_FILE` (default `$HD_HOST_ROOT/smart/smartctl.json`). A host timer rewrites it every 5 minutes with `smartctl --json --all /dev/sda` output (homelab-k3s `hosts/homelab/install-smart-export.sh`, ADR-0003); the Pod never touches the drive. Mount the folder, not the file: the export replaces the file by renaming, which a file mount wouldn't follow. Without the file, or when it is over 15 minutes old, only Drive Health (and the SSD's Temperature) shows unavailable.
 - to run as root, outside gVisor, with all other capabilities dropped (ADR-0002)
 - a ServiceAccount token (`automountServiceAccountToken: true`) bound to a read-only ClusterRole that can at least list Pods, ReplicaSets, Jobs, `agents.x-k8s.io` Sandboxes, `argoproj.io` Applications and `metrics.k8s.io` pods, and egress to the Kubernetes API. Without it only the Apps show as unavailable. Run locally, outside a cluster, the Apps are always unavailable.
+- libvirt's read-only socket, host `/var/run/libvirt/libvirt-sock-ro`, mounted read-only, and `HD_LIBVIRT_SOCKET`
+  set to where it is mounted (default `/var/run/libvirt/libvirt-sock-ro`). The libvirt source runs the image's
+  `virsh` with `--readonly` against it, and refuses any socket whose name doesn't end in `-sock-ro`.
 
-ADR-0002 also grants libvirt's read-only socket; add it when the Source that reads it lands.
