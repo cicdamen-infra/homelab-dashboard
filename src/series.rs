@@ -1,11 +1,14 @@
 //! Series: the numbers the dashboard keeps history for. Every Series the collector records is stored, served by the
 //! JSON API and drawn as a sparkline on the overview, in its [`Section`], with no further code.
 //!
-//! To add a Series of the Machine: add a field to [`MachineReading`] (and its parsing in the Machine source), then
-//! push one [`SeriesReading`] for it in [`machine_series`]. That is the only place a Machine Series is named
-//! (its metric), labelled, put in a section and given a unit, and, with [`SeriesReading::with_threshold`], given the
-//! [`Threshold`] past which the overview shows it amber or red. A part of the Machine that can fail on its own (so its
-//! section shows "unavailable" while the rest renders) is listed in [`machine_section_errors`].
+//! To add a Series of the Machine: add a field to the reading it comes from and its parsing in the Source, then push
+//! one [`SeriesReading`] for it in that reading's function here: [`machine_series`] for the Machine source,
+//! [`storage_series`] and [`breakdown_series`] for the Storage source's two readings. Those are the only places a
+//! Machine Series is named (its metric), labelled, put in a section and given a unit, and, with
+//! [`SeriesReading::with_threshold`], given the [`Threshold`] past which the overview shows it amber or red. A Series
+//! that also gets a 7-day chart is listed in [`Section::week_charts`]. A part of the Machine that can fail on its own
+//! (so its section shows "unavailable" while the rest renders) is listed in [`machine_section_errors`], or for
+//! Storage recorded by the collector (`Shared::store_machine` in `lib.rs`) as its sections' statuses.
 //!
 //! An App's Series are named in [`app_series`], under the subject [`crate::store::app_subject`]; the overview shows
 //! every Series an App has on its card.
@@ -15,7 +18,7 @@ use std::fmt::Write;
 use serde::Serialize;
 
 use crate::level::Threshold;
-use crate::sources::{App, MachineReading, SourceError};
+use crate::sources::{App, MachineReading, RootBreakdown, SourceError, StorageSpace};
 
 /// One reading of a Series: its value at one moment, with how to show it.
 #[derive(Clone, Debug, PartialEq)]
@@ -173,6 +176,10 @@ pub enum Section {
     Disk,
     Temperature,
     PowerEstimate,
+    /// Filesystem space and unallocated disk space, from the Storage source each round.
+    Storage,
+    /// What fills `/`, from the Storage source's slow measurement.
+    StorageBreakdown,
     /// An App's CPU and memory.
     AppUsage,
     /// Series recorded before sections existed, until their next round puts them in their own.
@@ -181,13 +188,15 @@ pub enum Section {
 
 impl Section {
     /// Every section, in the order the overview shows them.
-    pub const ALL: [Section; 8] = [
+    pub const ALL: [Section; 10] = [
         Section::Cpu,
         Section::MemoryAndSwap,
         Section::Network,
         Section::Disk,
         Section::Temperature,
         Section::PowerEstimate,
+        Section::Storage,
+        Section::StorageBreakdown,
         Section::AppUsage,
         Section::Other,
     ];
@@ -201,6 +210,8 @@ impl Section {
             Section::Disk => "disk",
             Section::Temperature => "temperature",
             Section::PowerEstimate => "power_estimate",
+            Section::Storage => "storage",
+            Section::StorageBreakdown => "storage_breakdown",
             Section::AppUsage => "app_usage",
             Section::Other => "other",
         }
@@ -216,7 +227,19 @@ impl Section {
             Section::PowerEstimate => {
                 Some("Estimate of the CPU package from its own RAPL counters, not wall power.")
             }
+            Section::StorageBreakdown => Some(
+                "Measured about every 10 minutes by walking the folders, so it can lag behind the filesystem figures.",
+            ),
             _ => None,
+        }
+    }
+
+    /// The Series of the Machine the section also charts over 7 days, below its sparklines, with each chart's
+    /// caption.
+    pub fn week_charts(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Section::Storage => &[(FS_ROOT_USED_PERCENT, "/ full, 7 days")],
+            _ => &[],
         }
     }
 
@@ -229,6 +252,8 @@ impl Section {
             Section::Disk => "Disk I/O",
             Section::Temperature => "Temperature",
             Section::PowerEstimate => "Power Estimate",
+            Section::Storage => "Storage",
+            Section::StorageBreakdown => "What fills /",
             Section::AppUsage => "App CPU and memory",
             Section::Other => "Other",
         }
@@ -252,6 +277,9 @@ pub fn metric_key_part(name: &str) -> String {
 pub const CPU_PERCENT: &str = "cpu_percent";
 pub const MEMORY_USED_BYTES: &str = "memory_used_bytes";
 pub const MEMORY_TOTAL_BYTES: &str = "memory_total_bytes";
+
+/// How full the root filesystem is, which the overview also charts over 7 days.
+pub const FS_ROOT_USED_PERCENT: &str = "fs_root_used_percent";
 
 /// Every Series in one reading of the Machine, in the order the overview shows them within their sections. A value
 /// the reading lacks (CPU on the very first read, a failed Temperature or Power Estimate) is left out.
@@ -414,6 +442,74 @@ pub fn machine_section_errors(reading: &MachineReading) -> [(Section, Option<&So
         (Section::Temperature, reading.temperature.as_ref().err()),
         (Section::PowerEstimate, reading.power.as_ref().err()),
     ]
+}
+
+/// Every Series in one reading of the Machine's Storage space: per filesystem how full it is (coloured by
+/// [`Threshold::Filesystem`]), used, free and total; then the unallocated disk space, unless that failed.
+pub fn storage_series(space: &StorageSpace) -> Vec<SeriesReading> {
+    let mut series = Vec::new();
+    for fs in &space.filesystems {
+        // `/` is `root`, `/boot/efi` is `boot_efi`.
+        let key = match fs.mount.trim_matches('/') {
+            "" => "root".to_string(),
+            path => metric_key_part(path),
+        };
+        let label = |what: &str| format!("{} {what}", fs.mount);
+        series.push(
+            SeriesReading::new(
+                Section::Storage,
+                format!("fs_{key}_used_percent"),
+                label("full"),
+                Unit::Percent,
+                fs.used_percent(),
+            )
+            .with_threshold(Threshold::Filesystem),
+        );
+        for (what, bytes) in [
+            ("used", fs.used_bytes),
+            ("free", fs.free_bytes),
+            ("total", fs.total_bytes),
+        ] {
+            series.push(SeriesReading::new(
+                Section::Storage,
+                format!("fs_{key}_{what}_bytes"),
+                label(what),
+                Unit::Bytes,
+                bytes as f64,
+            ));
+        }
+    }
+    if let Ok(bytes) = space.unallocated_bytes {
+        series.push(SeriesReading::new(
+            Section::Storage,
+            "disk_unallocated_bytes",
+            "Unallocated disk space",
+            Unit::Bytes,
+            bytes as f64,
+        ));
+    }
+    series
+}
+
+/// Every Series in one measurement of what fills `/`.
+pub fn breakdown_series(breakdown: &RootBreakdown) -> Vec<SeriesReading> {
+    [
+        ("images", "Container images", breakdown.images_bytes),
+        ("volumes", "Volumes", breakdown.volumes_bytes),
+        ("logs", "Logs", breakdown.logs_bytes),
+        ("other", "Other", breakdown.other_bytes),
+    ]
+    .into_iter()
+    .map(|(part, label, bytes)| {
+        SeriesReading::new(
+            Section::StorageBreakdown,
+            format!("root_{part}_bytes"),
+            label,
+            Unit::Bytes,
+            bytes as f64,
+        )
+    })
+    .collect()
 }
 
 fn capitalise(word: &str) -> String {

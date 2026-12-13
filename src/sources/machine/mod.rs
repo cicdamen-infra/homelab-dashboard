@@ -2,6 +2,7 @@ mod disk;
 mod hwmon;
 mod net;
 mod rapl;
+mod storage;
 mod usage;
 
 use std::fs;
@@ -14,6 +15,9 @@ pub use disk::DiskThroughput;
 pub use hwmon::{CoreTemperature, CpuTemperature};
 pub use net::{NetworkInterface, NetworkThroughput};
 pub use rapl::PowerEstimate;
+pub use storage::{
+    FilesystemSpace, HostStorageSource, RawSpace, RootBreakdown, SpaceReader, Statfs, StorageSpace,
+};
 pub use usage::{LoadAverage, Swap, UsageDetail};
 
 /// The real Machine source: reads `proc/` and `sys/` under a root folder (`/` in production, the host's `/proc`

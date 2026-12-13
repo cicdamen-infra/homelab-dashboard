@@ -12,13 +12,22 @@ use std::time::Duration;
 
 use axum::Router;
 use clock::Clock;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use series::Section;
-use sources::{KubernetesReading, MachineReading, SourceError, Sources};
+use sources::{
+    KubernetesReading, MachineReading, RootBreakdown, SourceError, Sources, StorageSpace,
+};
 use store::{APPS_SNAPSHOT, KUBERNETES, MACHINE, Store, StoreError, app_subject, section_source};
 
 /// How often the collector asks every Source for readings.
 pub const COLLECT_EVERY: Duration = Duration::from_secs(10);
+
+/// How often the slow measurements run: those that walk large folders, such as what fills `/`. They run in a task
+/// of their own, so however long one takes, collector rounds go on every [`COLLECT_EVERY`].
+pub const SLOW_EVERY: Duration = Duration::from_secs(10 * 60);
+
+/// How old the last slow measurement may get before rounds stop showing it and say why: three missed runs.
+const SLOW_STALE_AFTER: SignedDuration = SignedDuration::from_secs(3 * SLOW_EVERY.as_secs() as i64);
 
 /// The dashboard: the collector, the store and the web server, sharing one state. (Not an **App**: in the glossary
 /// that is an Argo CD Application the dashboard shows.)
@@ -35,6 +44,17 @@ pub(crate) struct Shared {
     /// When the last collector round finished, for the health endpoint. Not persisted: after a restart the dashboard
     /// is unhealthy until its first round.
     pub(crate) last_round: Mutex<Option<Timestamp>>,
+    /// The latest measurement of what fills `/`. Written by the slow measurements, read by every round, which
+    /// records it with its other readings. Not persisted: after a restart it is empty until the first measurement
+    /// finishes.
+    pub(crate) latest_breakdown: Mutex<Option<Measurement<RootBreakdown>>>,
+}
+
+/// The result of a slow measurement, and when it finished.
+#[derive(Clone)]
+pub(crate) struct Measurement<T> {
+    pub(crate) at: Timestamp,
+    pub(crate) result: Result<T, SourceError>,
 }
 
 impl Dashboard {
@@ -45,6 +65,7 @@ impl Dashboard {
                 store,
                 clock,
                 last_round: Mutex::new(None),
+                latest_breakdown: Mutex::new(None),
             }),
         }
     }
@@ -81,16 +102,27 @@ impl Dashboard {
         }
     }
 
-    /// Read the Machine (blocking file reads, so on the blocking pool) and store its reading.
+    /// Read the Machine and its Storage space (blocking file reads and statfs, so on the blocking pool) and store
+    /// them as one round. What fills `/` is not measured here but taken from the last slow measurement.
     async fn collect_machine(&self, at: Timestamp) -> Result<(), String> {
         let shared = self.shared.clone();
         let read = async move {
-            tokio::task::spawn_blocking(move || shared.sources.machine.read())
-                .await
-                .unwrap_or_else(|e| Err(SourceError(format!("reading panicked: {e}"))))
+            tokio::task::spawn_blocking(move || {
+                Ok((
+                    shared.sources.machine.read(),
+                    shared.sources.storage.space(),
+                ))
+            })
+            .await
+            .unwrap_or_else(|e| Err(SourceError(format!("reading panicked: {e}"))))
         };
-        let reading = within_timeout(read).await;
-        self.blocking(move |s| s.store_machine(at, reading)).await
+        let (reading, space) = match within_timeout(read).await {
+            Ok(both) => both,
+            Err(e) => (Err(e.clone()), Err(e)),
+        };
+        let breakdown = self.shared.latest_breakdown.lock().unwrap().clone();
+        self.blocking(move |s| s.store_machine(at, reading, space, breakdown))
+            .await
     }
 
     /// Ask the Kubernetes API for the Apps and store them.
@@ -122,6 +154,31 @@ impl Dashboard {
         }
     }
 
+    /// Run the slow measurements once: measure what fills `/`, for the next rounds to record. Runs on a blocking
+    /// thread of its own and shares no lock with a round while it measures, so it never delays one.
+    pub async fn run_slow_measurements_once(&self) {
+        let shared = self.shared.clone();
+        let result = tokio::task::spawn_blocking(move || shared.sources.storage.breakdown())
+            .await
+            .unwrap_or_else(|e| Err(SourceError(format!("measurement panicked: {e}"))));
+        if let Err(e) = &result {
+            eprintln!("what fills / not measured: {e}");
+        }
+        let at = self.shared.clock.now();
+        *self.shared.latest_breakdown.lock().unwrap() = Some(Measurement { at, result });
+    }
+
+    /// Run the slow measurements every [`SLOW_EVERY`], forever, starting now. A measurement that takes longer
+    /// delays the next instead of overlapping it.
+    pub async fn run_slow_measurements(self) {
+        let mut ticks = tokio::time::interval(SLOW_EVERY);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticks.tick().await;
+            self.run_slow_measurements_once().await;
+        }
+    }
+
     pub fn router(&self) -> Router {
         web::router(self.shared.clone())
     }
@@ -145,26 +202,74 @@ async fn within_timeout<T>(
 }
 
 impl Shared {
+    /// Store one round of the Machine: its reading, its Storage space and the last measurement of what fills `/`.
+    /// The Machine's card shows its values from one round. When the whole Machine fails, the round records none
+    /// (Storage included, which belongs to the Machine), so the card keeps showing its last good round.
     fn store_machine(
         &self,
         at: Timestamp,
         reading: Result<MachineReading, SourceError>,
+        space: Result<StorageSpace, SourceError>,
+        breakdown: Option<Measurement<RootBreakdown>>,
     ) -> Result<(), StoreError> {
-        match reading {
+        let mut readings = Vec::new();
+        let mut statuses: Vec<(String, Option<String>)> = Vec::new();
+        let status = |section| section_source(MACHINE, section);
+
+        let machine_answered = match reading {
             Ok(reading) => {
-                self.store
-                    .record(MACHINE, at, &series::machine_series(&reading))?;
+                readings.extend(series::machine_series(&reading));
                 for (section, error) in series::machine_section_errors(&reading) {
-                    self.store.record_source_status(
-                        &section_source(MACHINE, section),
-                        at,
-                        error.map(|e| e.0.as_str()),
-                    )?;
+                    statuses.push((status(section), error.map(|e| e.0.clone())));
                 }
-                self.store.record_source_status(MACHINE, at, None)
+                statuses.push((MACHINE.into(), None));
+                true
             }
-            Err(e) => self.store.record_source_status(MACHINE, at, Some(&e.0)),
+            Err(e) => {
+                statuses.push((MACHINE.into(), Some(e.0)));
+                false
+            }
+        };
+
+        match space {
+            Ok(space) => {
+                readings.extend(series::storage_series(&space));
+                let error = space
+                    .unallocated_bytes
+                    .err()
+                    .map(|e| format!("unallocated disk space: {e}"));
+                statuses.push((status(Section::Storage), error));
+            }
+            Err(e) => statuses.push((status(Section::Storage), Some(e.0))),
         }
+
+        match breakdown {
+            Some(measured) if at.duration_since(measured.at) > SLOW_STALE_AFTER => {
+                let reason = format!("not measured since {}", measured.at);
+                statuses.push((status(Section::StorageBreakdown), Some(reason)));
+            }
+            Some(Measurement {
+                result: Ok(breakdown),
+                ..
+            }) => {
+                readings.extend(series::breakdown_series(&breakdown));
+                statuses.push((status(Section::StorageBreakdown), None));
+            }
+            Some(Measurement { result: Err(e), .. }) => {
+                statuses.push((status(Section::StorageBreakdown), Some(e.0)));
+            }
+            // Not measured yet since the start: nothing to show and nothing wrong.
+            None => {}
+        }
+
+        if machine_answered {
+            self.store.record(MACHINE, at, &readings)?;
+        }
+        for (source, error) in &statuses {
+            self.store
+                .record_source_status(source, at, error.as_deref())?;
+        }
+        Ok(())
     }
 
     /// Store the Apps: each App's CPU and memory as Series, and the whole reading (Statuses and Pods) as the Apps'

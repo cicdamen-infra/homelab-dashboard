@@ -14,7 +14,8 @@ use crate::level::Level;
 use crate::series::{CPU_PERCENT, MEMORY_TOTAL_BYTES, MEMORY_USED_BYTES, Section, Unit};
 use crate::sources::KubernetesReading;
 use crate::store::{
-    APPS_SNAPSHOT, KUBERNETES, MACHINE, RAW_FOR, Round, SeriesInfo, app_subject, section_source,
+    APPS_SNAPSHOT, KUBERNETES, MACHINE, MINUTES_FOR, RAW_FOR, Round, SeriesInfo, app_subject,
+    section_source,
 };
 use crate::{COLLECT_EVERY, Shared};
 
@@ -138,20 +139,25 @@ const STYLE: &str = "\
     .sparkline{margin:0;flex:1 1 14rem;max-width:22rem}\
     .sparkline figcaption{display:flex;justify-content:space-between;font-size:.85rem}\
     .sparkline .chart{height:48px}\
+    .week-chart{margin:1rem 0 0;max-width:44rem}\
+    .week-chart figcaption{font-size:.85rem}\
+    .week-chart .chart{height:160px}\
     .unavailable{color:#b91c1c}\
     .level-amber{color:#b45309;font-weight:600}\
     .level-red{color:#b91c1c;font-weight:700}";
 
-/// Draws every `.sparkline .chart` on the page from the series its `data-src` points at, over the window between
-/// its `data-from` and `data-to`. Percent series use a fixed 0–100 scale so a quiet CPU looks quiet.
+/// Draws every `.sparkline .chart` and `.week-chart .chart` on the page from the series its `data-src` points at,
+/// over the window between its `data-from` and `data-to`. Sparklines are bare; week charts get axes. Percent series
+/// use a fixed 0–100 scale so a quiet CPU looks quiet.
 const SPARKLINES_JS: &str = r##"
-for (const chart of document.querySelectorAll(".sparkline .chart")) {
+for (const chart of document.querySelectorAll(".sparkline .chart, .week-chart .chart")) {
   const from = Date.parse(chart.dataset.from), to = Date.parse(chart.dataset.to);
+  const week = chart.closest(".week-chart") !== null, height = week ? 160 : 48;
   fetch(chart.dataset.src).then(r => r.json()).then(s => {
     new uPlot({
-      width: chart.clientWidth || 240, height: 48, ms: 1,
-      legend: {show: false}, cursor: {show: false},
-      axes: [{show: false}, {show: false}],
+      width: chart.clientWidth || 240, height, ms: 1,
+      legend: {show: false}, cursor: {show: week},
+      axes: [{show: week}, {show: week}],
       scales: {x: {time: true, range: () => [from, to]},
                y: s.unit === "percent" ? {range: () => [0, 100]} : {}},
       series: [{}, {stroke: "#2563eb", width: 1.5, fill: "rgba(37,99,235,0.12)", points: {show: false}}],
@@ -169,6 +175,20 @@ fn sparkline_window(shared: &Shared) -> (Timestamp, Timestamp) {
         .round(jiff::Unit::Second)
         .expect("now rounds to a second");
     (to - RAW_FOR, to)
+}
+
+/// A 7-day chart of the series `metric` of `subject`, captioned `caption`, ending now. It gets its data from the
+/// JSON API, one 10-minute point per 10 minutes, so a week is about a thousand points.
+fn week_chart(shared: &Shared, subject: &str, metric: &str, caption: &str) -> String {
+    let (_, to) = sparkline_window(shared);
+    let from = to - MINUTES_FOR;
+    let src = format!("/api/series/{subject}/{metric}?from={from}&to={to}&step=600");
+    format!(
+        "<figure class=\"week-chart\"><figcaption>{}</figcaption>\
+         <div class=\"chart\" data-src=\"{}\" data-from=\"{from}\" data-to=\"{to}\"></div></figure>",
+        escape(caption),
+        escape(&src),
+    )
 }
 
 /// One labelled sparkline of a series of `subject`, with its value from the latest round. Its chart gets its data
@@ -244,10 +264,16 @@ fn sections(
             ));
         }
         out.push_str("<div class=\"sparklines\">");
-        for series in in_section {
+        for series in &in_section {
             out.push_str(&sparkline(subject, series, latest, window));
         }
-        out.push_str("</div></section>");
+        out.push_str("</div>");
+        for (metric, caption) in section.week_charts() {
+            if in_section.iter().any(|s| s.metric == *metric) {
+                out.push_str(&week_chart(shared, subject, metric, caption));
+            }
+        }
+        out.push_str("</section>");
     }
     out
 }
