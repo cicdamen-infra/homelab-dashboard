@@ -12,8 +12,9 @@ pub use kubernetes::{
     StatusField, apps_from_cluster_objects, parse_quantity,
 };
 pub use machine::{
-    CoreTemperature, CpuTemperature, DiskThroughput, LoadAverage, NetworkInterface,
-    NetworkThroughput, PowerEstimate, ProcMachineSource, Swap, UsageDetail,
+    CoreTemperature, CpuTemperature, DiskThroughput, FilesystemSpace, HostStorageSource,
+    LoadAverage, NetworkInterface, NetworkThroughput, PowerEstimate, ProcMachineSource, RawSpace,
+    RootBreakdown, SpaceReader, Statfs, StorageSpace, Swap, UsageDetail,
 };
 
 /// Why a Source could not produce a reading this round.
@@ -60,9 +61,20 @@ pub trait MachineSource: Send + Sync {
     fn read(&self) -> Result<MachineReading, SourceError>;
 }
 
-/// Every Source the collector asks each round.
+/// Reads the Machine's Storage, from host folders mounted under the host root (ADR-0002). Part of the Machine, but a Source of its own because its two
+/// readings have different costs: [`StorageSource::space`] is read every round, [`StorageSource::breakdown`] on a
+/// slow cadence of its own, so a long folder walk never delays a round.
+pub trait StorageSource: Send + Sync {
+    /// Used, free and total space of the filesystems, and unallocated disk space. Cheap.
+    fn space(&self) -> Result<StorageSpace, SourceError>;
+    /// What fills `/`. Expensive: walks large folders.
+    fn breakdown(&self) -> Result<RootBreakdown, SourceError>;
+}
+
+/// Every Source the collector asks.
 #[derive(Clone)]
 pub struct Sources {
     pub machine: Arc<dyn MachineSource>,
     pub kubernetes: Arc<dyn KubernetesSource>,
+    pub storage: Arc<dyn StorageSource>,
 }

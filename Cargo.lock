@@ -402,6 +402,7 @@ dependencies = [
  "k8s-openapi",
  "kube",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

@@ -32,21 +32,24 @@ impl Level {
 /// all of them live here: a Series opts into one with [`crate::series::SeriesReading::with_threshold`], and the
 /// overview colours its value by [`Threshold::level`].
 ///
-/// To add one (the spec's filesystem, SSD remaining life and Drive Health error counters are next): add a variant, its
+/// To add one (the spec's SSD remaining life and Drive Health error counters are next): add a variant, its
 /// key, and its [`Bounds`]. A threshold on something that is not a Series, such as an App's Status, uses [`Level`]
 /// directly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Threshold {
     /// CPU Temperature, package or core: amber at 80 °C, red at 90 °C.
     CpuTemperature,
+    /// How full a filesystem is: amber at 80%, red at 90%.
+    Filesystem,
 }
 
 impl Threshold {
-    const ALL: [Threshold; 1] = [Threshold::CpuTemperature];
+    const ALL: [Threshold; 2] = [Threshold::CpuTemperature, Threshold::Filesystem];
 
     fn bounds(self) -> Bounds {
         match self {
             Threshold::CpuTemperature => Bounds::rising(80.0, 90.0),
+            Threshold::Filesystem => Bounds::rising(80.0, 90.0),
         }
     }
 
@@ -60,6 +63,7 @@ impl Threshold {
     pub(crate) fn key(self) -> &'static str {
         match self {
             Threshold::CpuTemperature => "cpu_temperature",
+            Threshold::Filesystem => "filesystem",
         }
     }
 

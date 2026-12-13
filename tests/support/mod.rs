@@ -9,10 +9,10 @@ use axum::http::{Request, StatusCode};
 use homelab_dashboard::Dashboard;
 use homelab_dashboard::clock::ManualClock;
 use homelab_dashboard::sources::{
-    ClusterObjects, CoreTemperature, CpuTemperature, DiskThroughput, KubernetesReading,
-    KubernetesSource, LoadAverage, MachineReading, MachineSource, Memory, NetworkInterface,
-    NetworkThroughput, PowerEstimate, ReadFuture, SourceError, Sources, Swap, UsageDetail,
-    apps_from_cluster_objects,
+    ClusterObjects, CoreTemperature, CpuTemperature, DiskThroughput, FilesystemSpace,
+    KubernetesReading, KubernetesSource, LoadAverage, MachineReading, MachineSource, Memory,
+    NetworkInterface, NetworkThroughput, PowerEstimate, ReadFuture, RootBreakdown, SourceError,
+    Sources, StorageSource, StorageSpace, Swap, UsageDetail, apps_from_cluster_objects,
 };
 use homelab_dashboard::store::Store;
 use http_body_util::BodyExt;
@@ -33,6 +33,77 @@ impl FakeMachine {
 impl MachineSource for FakeMachine {
     fn read(&self) -> Result<MachineReading, SourceError> {
         self.0.lock().unwrap().clone()
+    }
+}
+
+/// A Storage source that returns whatever the test last told it to. Its breakdown can be held up until the test
+/// lets it go, like a folder walk that takes long.
+pub struct FakeStorage {
+    space: Mutex<Result<StorageSpace, SourceError>>,
+    breakdown: Mutex<Result<RootBreakdown, SourceError>>,
+    hold: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl FakeStorage {
+    pub fn set_space(&self, next: Result<StorageSpace, SourceError>) {
+        *self.space.lock().unwrap() = next;
+    }
+
+    pub fn set_breakdown(&self, next: Result<RootBreakdown, SourceError>) {
+        *self.breakdown.lock().unwrap() = next;
+    }
+
+    /// Hold up the next breakdown until the returned sender sends (or is dropped).
+    pub fn hold_breakdown(&self) -> std::sync::mpsc::Sender<()> {
+        let (release, held) = std::sync::mpsc::channel();
+        *self.hold.lock().unwrap() = Some(held);
+        release
+    }
+}
+
+impl StorageSource for FakeStorage {
+    fn space(&self) -> Result<StorageSpace, SourceError> {
+        self.space.lock().unwrap().clone()
+    }
+
+    fn breakdown(&self) -> Result<RootBreakdown, SourceError> {
+        let held = self.hold.lock().unwrap().take();
+        if let Some(held) = held {
+            let _ = held.recv();
+        }
+        self.breakdown.lock().unwrap().clone()
+    }
+}
+
+/// A filesystem of `total` bytes with `used` in use and the rest free (none reserved for root).
+pub fn filesystem(mount: &str, used: u64, total: u64) -> FilesystemSpace {
+    FilesystemSpace {
+        mount: mount.into(),
+        total_bytes: total,
+        used_bytes: used,
+        free_bytes: total - used,
+    }
+}
+
+/// `/` 40% full of 100 GiB, `/boot` 25% of 2 GiB, `/boot/efi` 1% of 1 GiB, and 348 GiB unallocated.
+pub fn storage_space() -> StorageSpace {
+    StorageSpace {
+        filesystems: vec![
+            filesystem("/", 40 * GIB, 100 * GIB),
+            filesystem("/boot", GIB / 2, 2 * GIB),
+            filesystem("/boot/efi", GIB / 100, GIB),
+        ],
+        unallocated_bytes: Ok(348 * GIB),
+    }
+}
+
+/// `/` filled by 19 GiB of images, 2 GiB of Volumes, half a GiB of logs and 18.5 GiB of other.
+pub fn breakdown() -> RootBreakdown {
+    RootBreakdown {
+        images_bytes: 19 * GIB,
+        volumes_bytes: 2 * GIB,
+        logs_bytes: GIB / 2,
+        other_bytes: 18 * GIB + GIB / 2,
     }
 }
 
@@ -219,6 +290,7 @@ pub struct Harness {
     pub clock: Arc<ManualClock>,
     pub machine: Arc<FakeMachine>,
     pub kubernetes: Arc<FakeKubernetes>,
+    pub storage: Arc<FakeStorage>,
 }
 
 pub fn start() -> Timestamp {
@@ -233,10 +305,16 @@ pub fn harness() -> Harness {
         7 * GIB,
     )))));
     let kubernetes = Arc::new(FakeKubernetes(Mutex::new(Ok(empty_cluster()))));
+    let storage = Arc::new(FakeStorage {
+        space: Mutex::new(Ok(storage_space())),
+        breakdown: Mutex::new(Ok(breakdown())),
+        hold: Mutex::new(None),
+    });
     let app = Dashboard::new(
         Sources {
             machine: machine.clone(),
             kubernetes: kubernetes.clone(),
+            storage: storage.clone(),
         },
         Store::in_memory().unwrap(),
         clock.clone(),
@@ -246,6 +324,7 @@ pub fn harness() -> Harness {
         clock,
         machine,
         kubernetes,
+        storage,
     }
 }
 

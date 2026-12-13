@@ -1,7 +1,8 @@
 //! Homelab dashboard server. Configured by environment variables:
 //!
 //! - `HD_LISTEN`: address to serve on (default `0.0.0.0:8080`)
-//! - `HD_HOST_ROOT`: where the host's root filesystem is visible, read-only; `proc/` and `sys/` are read under it (default `/`)
+//! - `HD_HOST_ROOT`: where the host is visible, read-only: `proc/`, `sys/`, and for Storage `boot/`, the k3s folders
+//!   and `var/log/` are read under it, and statfs of it answers for `/` (default `/`; see ADR-0002)
 //! - `HD_DB_PATH`: the SQLite file for history (default `/data/dashboard.sqlite`)
 
 use std::env;
@@ -10,7 +11,7 @@ use std::sync::Arc;
 
 use homelab_dashboard::Dashboard;
 use homelab_dashboard::clock::SystemClock;
-use homelab_dashboard::sources::{KubeSource, ProcMachineSource, Sources};
+use homelab_dashboard::sources::{HostStorageSource, KubeSource, ProcMachineSource, Sources};
 use homelab_dashboard::store::Store;
 
 fn setting(name: &str, default: &str) -> String {
@@ -28,10 +29,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sources = Sources {
         machine: Arc::new(ProcMachineSource::new(&host_root)),
         kubernetes: Arc::new(KubeSource::in_cluster()),
+        storage: Arc::new(HostStorageSource::new(&host_root)),
     };
     let app = Dashboard::new(sources, store, Arc::new(SystemClock));
 
     tokio::spawn(app.clone().run_collector());
+    // Folder walks (what fills /) in a task of their own, so they never delay a collector round.
+    tokio::spawn(app.clone().run_slow_measurements());
 
     let listener = tokio::net::TcpListener::bind(&listen).await?;
     eprintln!(
