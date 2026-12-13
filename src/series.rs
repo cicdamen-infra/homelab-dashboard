@@ -6,6 +6,9 @@
 //! (its metric), labelled, put in a section and given a unit, and, with [`SeriesReading::with_threshold`], given the
 //! [`Threshold`] past which the overview shows it amber or red. A part of the Machine that can fail on its own (so its
 //! section shows "unavailable" while the rest renders) is listed in [`machine_section_errors`].
+//!
+//! An App's Series are named in [`app_series`], under the subject [`crate::store::app_subject`]; the overview shows
+//! every Series an App has on its card.
 
 use std::fmt::Write;
 

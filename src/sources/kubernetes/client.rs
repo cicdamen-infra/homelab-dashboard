@@ -39,6 +39,7 @@ impl KubeSource {
         Self { client }
     }
 
+    /// List everything the mapping needs, all at once.
     async fn list_objects(&self) -> Result<ClusterObjects, SourceError> {
         let client = self.client.clone()?;
         let applications = dynamic_api(
@@ -115,6 +116,7 @@ impl KubernetesSource for KubeSource {
     }
 }
 
+/// An API for a resource without a typed binding (Argo CD Applications, Sandboxes, PodMetrics), in every namespace.
 fn dynamic_api(
     client: &Client,
     group: &str,
@@ -127,6 +129,7 @@ fn dynamic_api(
     Api::all_with(client.clone(), &resource)
 }
 
+/// The metadata of a metadata-only list's items.
 fn metadata_of<K: Clone>(
     list: ObjectList<kube::core::PartialObjectMeta<K>>,
 ) -> Vec<k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta> {
@@ -146,6 +149,7 @@ fn convert<T: DeserializeOwned>(list: ObjectList<DynamicObject>) -> Result<Vec<T
         .collect()
 }
 
+/// Turn a failed list of `what` into the Source's error.
 fn failed(what: &'static str) -> impl Fn(kube::Error) -> SourceError {
     move |e| SourceError(format!("cannot list {what}: {e}"))
 }

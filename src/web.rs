@@ -291,15 +291,25 @@ fn machine_card(shared: &Shared) -> String {
 }
 
 /// Every App with its Status, its Pod count and its CPU and memory sparklines, then the Pods no App owns. When the
-/// Kubernetes source failed, says so above the Apps of its last good round.
+/// Kubernetes source failed in the latest round, only that and when the Apps were last read.
 fn apps_section(shared: &Shared) -> String {
     let mut out = String::new();
+    let snapshot = shared
+        .store
+        .snapshot::<KubernetesReading>(APPS_SNAPSHOT)
+        .unwrap();
+    let read_at = snapshot
+        .as_ref()
+        .map_or("never".to_string(), |(at, _)| at.to_string());
+    let read_at = format!("<p class=\"read-at\">Last read {read_at}</p>");
+    // The last good round's Statuses would look current, so only say when that was.
     if let Some(reason) = shared.store.source_error(KUBERNETES).unwrap() {
-        out.push_str(&format!(
-            "<p class=\"unavailable\">Apps unavailable: {}</p>",
+        return format!(
+            "<p class=\"unavailable\">Apps unavailable: {}</p>{read_at}",
             escape(&reason)
-        ));
-    } else if let Some(reason) = shared
+        );
+    }
+    if let Some(reason) = shared
         .store
         .source_error(&section_source(KUBERNETES, Section::AppUsage))
         .unwrap()
@@ -310,15 +320,10 @@ fn apps_section(shared: &Shared) -> String {
             escape(&reason)
         ));
     }
-    let Some((at, reading)) = shared
-        .store
-        .snapshot::<KubernetesReading>(APPS_SNAPSHOT)
-        .unwrap()
-    else {
-        out.push_str("<p class=\"read-at\">Last read never</p>");
+    out.push_str(&read_at);
+    let Some((at, reading)) = snapshot else {
         return out;
     };
-    out.push_str(&format!("<p class=\"read-at\">Last read {at}</p>"));
 
     let window = sparkline_window(shared);
     for app in &reading.apps {

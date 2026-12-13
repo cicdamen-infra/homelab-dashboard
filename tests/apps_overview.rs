@@ -195,6 +195,31 @@ async fn kubernetes_failing_makes_only_the_apps_unavailable() {
 }
 
 #[tokio::test]
+async fn after_kubernetes_fails_the_last_statuses_are_not_shown_as_current() {
+    let h = harness();
+    h.kubernetes.set(Ok(agents_cluster()));
+    h.app.collect_once().await;
+    h.clock.advance(jiff::SignedDuration::from_secs(10));
+    h.kubernetes
+        .set(Err(SourceError("connection refused".into())));
+    h.app.collect_once().await;
+    let (_, page) = get(&h.app, "/").await;
+
+    assert!(
+        page.contains("Apps unavailable: connection refused"),
+        "{page}"
+    );
+    assert!(
+        page.contains("Last read 2026-12-12T18:00:00Z"),
+        "when the Apps were last read: {page}"
+    );
+    assert!(
+        section(&page, "agents").is_none(),
+        "stale App shown: {page}"
+    );
+}
+
+#[tokio::test]
 async fn metrics_server_failing_keeps_the_statuses_and_says_cpu_and_memory_are_unavailable() {
     let mut cluster = agents_cluster();
     cluster.pod_metrics = Err(SourceError("cannot list PodMetrics: 503".into()));

@@ -27,6 +27,7 @@ pub type ReadFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, SourceError>>
 
 /// Reads Apps from the Kubernetes API.
 pub trait KubernetesSource: Send + Sync {
+    /// Every App with its Status and Pods, as the cluster has them now.
     fn read(&self) -> ReadFuture<'_, KubernetesReading>;
 }
 
@@ -47,6 +48,7 @@ pub struct KubernetesReading {
 /// One Argo CD Application.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct App {
+    /// The Application's name, such as `agents`.
     pub name: String,
     /// Argo CD's sync status, such as `Synced` or `OutOfSync`; `Unknown` when Argo CD reports none.
     pub sync: String,
@@ -74,6 +76,7 @@ impl App {
 /// One Pod of an App (or an unowned one).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pod {
+    /// The Pod's namespace: an App's Pods may be in several.
     pub namespace: String,
     pub name: String,
     /// `Pending`, `Running`, `Succeeded`, `Failed` or `Unknown`.
@@ -95,7 +98,9 @@ pub struct Pod {
 /// The objects the mapping needs, as listed from the API (or recorded from it).
 #[derive(Clone)]
 pub struct ClusterObjects {
+    /// Argo CD Applications, from every namespace.
     pub applications: Vec<Application>,
+    /// Every Pod in the cluster.
     pub pods: Vec<KubePod>,
     /// Objects that may stand between a Pod and an App's resource: ReplicaSets, Jobs and Sandboxes.
     pub owners: Vec<Owner>,
@@ -111,6 +116,7 @@ pub struct Application {
     pub status: Option<ApplicationStatus>,
 }
 
+/// An Application's status: its Status and what it deploys.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct ApplicationStatus {
     #[serde(default)]
@@ -122,6 +128,7 @@ pub struct ApplicationStatus {
     pub resources: Vec<ResourceRef>,
 }
 
+/// One half of an Application's Status, sync or health.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct StatusField {
     #[serde(default)]
@@ -156,6 +163,7 @@ pub struct PodMetrics {
     pub containers: Vec<ContainerMetrics>,
 }
 
+/// metrics-server's reading of one container of a Pod.
 #[derive(Clone, Debug, Deserialize)]
 pub struct ContainerMetrics {
     pub name: String,
@@ -354,6 +362,7 @@ fn owning_app(
     None
 }
 
+/// The Pod as the dashboard shows it, with its usage from metrics-server if it has any.
 fn pod(pod: &KubePod, usage: Option<PodUsage>) -> Pod {
     let status = pod.status.clone().unwrap_or_default();
     let containers = status.container_statuses.unwrap_or_default();
@@ -397,6 +406,7 @@ fn namespace_of(metadata: &ObjectMeta) -> &str {
     metadata.namespace.as_deref().unwrap_or_default()
 }
 
+/// A Status half as shown: `Unknown` when Argo CD reports none.
 fn status_text(field: Option<StatusField>) -> String {
     field
         .and_then(|f| f.status)

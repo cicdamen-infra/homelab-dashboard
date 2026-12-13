@@ -51,15 +51,13 @@ impl Dashboard {
 
     /// One collector round: ask every Source for readings, all at once, and store each Source's as soon as it
     /// answers; then run the history job (averaging and cleanup), so history follows the clock without a timer of
-    /// its own. A Source that takes longer than [`SOURCE_TIMEOUT`] counts as failed for the round, so a hung one
-    /// can't hold up the others or the next round. A round whose readings can't be stored is reported; it doesn't
+    /// its own. A Source that takes longer than [`SOURCE_TIMEOUT`] is recorded as unavailable for the round (its
+    /// late answer is dropped), so a hung one can't hold up the others or the next round. A round whose readings can't be stored is reported; it doesn't
     /// count as finished, so the health endpoint notices if that keeps happening.
     pub async fn collect_once(&self) {
         let at = self.shared.clock.now();
-        let (machine, kubernetes) = tokio::join!(
-            self.blocking(move |s| s.store_machine(at, s.sources.machine.read())),
-            self.collect_kubernetes(at),
-        );
+        let (machine, kubernetes) =
+            tokio::join!(self.collect_machine(at), self.collect_kubernetes(at),);
         let stored = [("Machine", machine), ("Kubernetes", kubernetes)]
             .into_iter()
             .fold(true, |stored, (source, result)| match result {
@@ -83,23 +81,34 @@ impl Dashboard {
         }
     }
 
+    /// Read the Machine (blocking file reads, so on the blocking pool) and store its reading.
+    async fn collect_machine(&self, at: Timestamp) -> Result<(), String> {
+        let shared = self.shared.clone();
+        let read = async move {
+            tokio::task::spawn_blocking(move || shared.sources.machine.read())
+                .await
+                .unwrap_or_else(|e| Err(SourceError(format!("reading panicked: {e}"))))
+        };
+        let reading = within_timeout(read).await;
+        self.blocking(move |s| s.store_machine(at, reading)).await
+    }
+
+    /// Ask the Kubernetes API for the Apps and store them.
     async fn collect_kubernetes(&self, at: Timestamp) -> Result<(), String> {
         let reading = within_timeout(self.shared.sources.kubernetes.read()).await;
         self.blocking(move |s| s.store_kubernetes(at, reading))
             .await
     }
 
-    /// Run `work` on the blocking pool, as SQLite and the Machine source block, within [`SOURCE_TIMEOUT`].
+    /// Run store work on the blocking pool, as SQLite blocks.
     async fn blocking(
         &self,
         work: impl FnOnce(&Shared) -> Result<(), StoreError> + Send + 'static,
     ) -> Result<(), String> {
         let shared = self.shared.clone();
-        let task = tokio::task::spawn_blocking(move || work(&shared));
-        match tokio::time::timeout(SOURCE_TIMEOUT, task).await {
-            Ok(Ok(result)) => result.map_err(|e| e.to_string()),
-            Ok(Err(e)) => Err(format!("panicked: {e}")),
-            Err(_) => Err(format!("still busy after {}s", SOURCE_TIMEOUT.as_secs())),
+        match tokio::task::spawn_blocking(move || work(&shared)).await {
+            Ok(result) => result.map_err(|e| e.to_string()),
+            Err(e) => Err(format!("panicked: {e}")),
         }
     }
 
