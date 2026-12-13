@@ -1,6 +1,7 @@
 //! Sources: the app's only boundary to the outside world. Each one turns an external system into typed readings.
 
 mod kubernetes;
+mod libvirt;
 mod machine;
 mod smart;
 
@@ -11,6 +12,10 @@ pub use kubernetes::{
     App, Application, ApplicationStatus, ClusterObjects, ContainerMetrics, KubeSource,
     KubernetesReading, KubernetesSource, Owner, Pod, PodMetrics, ReadFuture, ResourceRef,
     StatusField, apps_from_cluster_objects, parse_quantity,
+};
+pub use libvirt::{
+    DEFAULT_SOCKET as DEFAULT_LIBVIRT_SOCKET, LibvirtSource, VirshLibvirtSource, Vm, VmState,
+    VmUsage,
 };
 pub use machine::{
     CoreTemperature, CpuTemperature, DiskThroughput, FilesystemSpace, HostStorageSource,
@@ -83,4 +88,5 @@ pub struct Sources {
     pub kubernetes: Arc<dyn KubernetesSource>,
     pub storage: Arc<dyn StorageSource>,
     pub smart: Arc<dyn SmartSource>,
+    pub libvirt: Arc<dyn LibvirtSource>,
 }

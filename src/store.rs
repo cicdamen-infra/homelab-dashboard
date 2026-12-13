@@ -406,6 +406,8 @@ impl Store {
     }
 }
 
+impl Store {}
+
 /// Add a column to a table made by an earlier release, unless it is there already.
 fn add_column(
     db: &Connection,

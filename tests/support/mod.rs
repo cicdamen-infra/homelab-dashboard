@@ -10,10 +10,10 @@ use homelab_dashboard::Dashboard;
 use homelab_dashboard::clock::ManualClock;
 use homelab_dashboard::sources::{
     ClusterObjects, CoreTemperature, CpuTemperature, DiskThroughput, DriveHealth, ERROR_COUNTERS,
-    ErrorCounter, FilesystemSpace, KubernetesReading, KubernetesSource, LoadAverage,
+    ErrorCounter, FilesystemSpace, KubernetesReading, KubernetesSource, LibvirtSource, LoadAverage,
     MachineReading, MachineSource, Memory, NetworkInterface, NetworkThroughput, PowerEstimate,
     ReadFuture, RootBreakdown, SelfAssessment, SmartSource, SourceError, Sources, StorageSource,
-    StorageSpace, Swap, UsageDetail, apps_from_cluster_objects,
+    StorageSpace, Swap, UsageDetail, Vm, apps_from_cluster_objects,
 };
 use homelab_dashboard::store::Store;
 use http_body_util::BodyExt;
@@ -105,6 +105,21 @@ pub fn breakdown() -> RootBreakdown {
         volumes_bytes: 2 * GIB,
         logs_bytes: GIB / 2,
         other_bytes: 18 * GIB + GIB / 2,
+    }
+}
+
+/// A libvirt source that returns whatever the test last told it to: no VMs at first.
+pub struct FakeLibvirt(Mutex<Result<Vec<Vm>, SourceError>>);
+
+impl FakeLibvirt {
+    pub fn set(&self, next: Result<Vec<Vm>, SourceError>) {
+        *self.0.lock().unwrap() = next;
+    }
+}
+
+impl LibvirtSource for FakeLibvirt {
+    fn read(&self) -> Result<Vec<Vm>, SourceError> {
+        self.0.lock().unwrap().clone()
     }
 }
 
@@ -326,6 +341,7 @@ pub struct Harness {
     pub kubernetes: Arc<FakeKubernetes>,
     pub storage: Arc<FakeStorage>,
     pub smart: Arc<FakeSmart>,
+    pub libvirt: Arc<FakeLibvirt>,
 }
 
 pub fn start() -> Timestamp {
@@ -363,12 +379,14 @@ fn harness_reading_smart(
         breakdown: Mutex::new(Ok(breakdown())),
         hold: Mutex::new(None),
     });
+    let libvirt = Arc::new(FakeLibvirt(Mutex::new(Ok(Vec::new()))));
     let app = Dashboard::new(
         Sources {
             machine: machine.clone(),
             kubernetes: kubernetes.clone(),
             storage: storage.clone(),
             smart: source,
+            libvirt: libvirt.clone(),
         },
         Store::in_memory().unwrap(),
         clock.clone(),
@@ -380,6 +398,7 @@ fn harness_reading_smart(
         kubernetes,
         storage,
         smart: fake,
+        libvirt,
     }
 }
 

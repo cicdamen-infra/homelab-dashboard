@@ -14,13 +14,18 @@
 //!
 //! An App's Series are named in [`app_series`], under the subject [`crate::store::app_subject`]; the overview shows
 //! every Series an App has on its card.
+//!
+//! A running **VM**'s Series work the same way, in [`vm_series`], from [`VmUsage`]; they are stored under the VM's
+//! own subject ([`crate::vms::vm_subject`]).
 
 use std::fmt::Write;
 
 use serde::Serialize;
 
 use crate::level::Threshold;
-use crate::sources::{App, DriveHealth, MachineReading, RootBreakdown, SourceError, StorageSpace};
+use crate::sources::{
+    App, DriveHealth, MachineReading, RootBreakdown, SourceError, StorageSpace, VmUsage,
+};
 use crate::store::SMART;
 
 /// One reading of a Series: its value at one moment, with how to show it.
@@ -460,6 +465,71 @@ pub fn machine_series(reading: &MachineReading) -> Vec<SeriesReading> {
         }
     }
     series
+}
+
+/// Every Series in one reading of a running VM's Usage, in the order the overview shows them. A value the reading
+/// lacks (CPU and throughput on the first read) is left out. Stored under the VM's own subject
+/// ([`crate::vms::vm_subject`]).
+pub fn vm_series(usage: &VmUsage) -> Vec<SeriesReading> {
+    let bytes = |b: Option<u64>| b.map(|b| b as f64);
+    let disk = usage.disk;
+    let network = usage.network;
+    [
+        (
+            Section::Cpu,
+            CPU_PERCENT,
+            "CPU",
+            Unit::Percent,
+            usage.cpu_percent,
+        ),
+        (
+            Section::MemoryAndSwap,
+            MEMORY_USED_BYTES,
+            "Memory used",
+            Unit::Bytes,
+            bytes(usage.memory_used_bytes),
+        ),
+        (
+            Section::MemoryAndSwap,
+            MEMORY_TOTAL_BYTES,
+            "Memory total",
+            Unit::Bytes,
+            bytes(usage.memory_total_bytes),
+        ),
+        (
+            Section::Disk,
+            "disk_read_bytes_per_second",
+            "Disk read",
+            Unit::BytesPerSecond,
+            disk.map(|d| d.read_bytes_per_second),
+        ),
+        (
+            Section::Disk,
+            "disk_write_bytes_per_second",
+            "Disk write",
+            Unit::BytesPerSecond,
+            disk.map(|d| d.write_bytes_per_second),
+        ),
+        (
+            Section::Network,
+            "net_in_bytes_per_second",
+            "Network in",
+            Unit::BytesPerSecond,
+            network.map(|n| n.in_bytes_per_second),
+        ),
+        (
+            Section::Network,
+            "net_out_bytes_per_second",
+            "Network out",
+            Unit::BytesPerSecond,
+            network.map(|n| n.out_bytes_per_second),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(section, metric, label, unit, value)| {
+        Some(SeriesReading::new(section, metric, label, unit, value?))
+    })
+    .collect()
 }
 
 /// The parts of the Machine that fail on their own while the rest of the reading succeeds, with why each failed
