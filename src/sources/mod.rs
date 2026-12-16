@@ -11,7 +11,7 @@ use std::sync::Arc;
 pub use kubernetes::{
     App, Application, ApplicationStatus, ClusterObjects, ContainerMetrics, KubeSource,
     KubernetesReading, KubernetesSource, Owner, Pod, PodMetrics, ReadFuture, ResourceRef,
-    StatusField, apps_from_cluster_objects, parse_quantity,
+    StatusField, Volume, apps_from_cluster_objects, parse_quantity,
 };
 pub use libvirt::{
     DEFAULT_SOCKET as DEFAULT_LIBVIRT_SOCKET, LibvirtSource, VirshLibvirtSource, Vm, VmState,
@@ -20,7 +20,7 @@ pub use libvirt::{
 pub use machine::{
     CoreTemperature, CpuTemperature, DiskThroughput, FilesystemSpace, HostStorageSource,
     LoadAverage, NetworkInterface, NetworkThroughput, PowerEstimate, ProcMachineSource, RawSpace,
-    RootBreakdown, SpaceReader, Statfs, StorageSpace, Swap, UsageDetail,
+    RootBreakdown, SpaceReader, Statfs, StorageSpace, Swap, UsageDetail, VolumeFolder,
 };
 pub use smart::{
     DriveHealth, ERROR_COUNTERS, ErrorCounter, SMART_STALE_AFTER, SelfAssessment, SmartFileSource,

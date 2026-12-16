@@ -12,6 +12,8 @@
 //! by the collector (`Shared::store_machine` in `lib.rs`); a section that comes from a Source of its own names it
 //! in [`Section::own_source`].
 //!
+//! A **Volume**'s used space is a Series of its own, in [`volume_series`], under [`crate::store::volume_subject`].
+//!
 //! An App's Series are named in [`app_series`], under the subject [`crate::store::app_subject`]; the overview shows
 //! every Series an App has on its card.
 //!
@@ -25,6 +27,7 @@ use serde::Serialize;
 use crate::level::Threshold;
 use crate::sources::{
     App, DriveHealth, MachineReading, RootBreakdown, SourceError, StorageSpace, VmUsage,
+    VolumeFolder,
 };
 use crate::store::SMART;
 
@@ -677,6 +680,21 @@ fn capitalise(word: &str) -> String {
 
 /// An App's Series, under its own subject ([`crate::store::app_subject`]): CPU and memory summed over its Pods. Left
 /// out when metrics-server could not be read.
+/// A Volume's Series, from its local-path folder in the slow measurement: its used space, stored under
+/// [`crate::store::volume_subject`].
+pub fn volume_series(folder: &VolumeFolder) -> Vec<SeriesReading> {
+    vec![SeriesReading::new(
+        Section::StorageBreakdown,
+        VOLUME_USED_BYTES,
+        "Used",
+        Unit::Bytes,
+        folder.used_bytes as f64,
+    )]
+}
+
+/// The metric of a Volume's used space.
+pub const VOLUME_USED_BYTES: &str = "used_bytes";
+
 pub fn app_series(app: &App) -> Vec<SeriesReading> {
     let mut series = Vec::new();
     if let Some(cores) = app.cpu_cores {

@@ -12,12 +12,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::level::Level;
 use crate::series::{
-    CPU_PERCENT, MEMORY_TOTAL_BYTES, MEMORY_USED_BYTES, Section, Unit, series_own_source,
+    CPU_PERCENT, MEMORY_TOTAL_BYTES, MEMORY_USED_BYTES, Section, Unit, VOLUME_USED_BYTES,
+    series_own_source,
 };
-use crate::sources::{KubernetesReading, SelfAssessment, VmState};
+use crate::sources::{KubernetesReading, SelfAssessment, VmState, Volume, VolumeFolder};
 use crate::store::{
     APPS_SNAPSHOT, KUBERNETES, MACHINE, MINUTES_FOR, RAW_FOR, Round, SMART, SeriesInfo,
-    app_subject, section_source,
+    VOLUME_FOLDERS_SNAPSHOT, app_subject, section_source, volume_subject,
 };
 use crate::vms::{LIBVIRT, VMS_SNAPSHOT, VmListing, vm_subject};
 use crate::{COLLECT_EVERY, Shared};
@@ -407,6 +408,7 @@ fn apps_section(shared: &Shared) -> String {
     };
 
     let window = sparkline_window(shared);
+    let usage = VolumeUsage::latest(shared);
     for app in &reading.apps {
         let subject = app_subject(&app.name);
         let latest = shared.store.latest_round(&subject).unwrap();
@@ -423,7 +425,10 @@ fn apps_section(shared: &Shared) -> String {
         for series in shared.store.series_of(&subject).unwrap() {
             out.push_str(&sparkline(&subject, &series, latest.as_ref(), None, window));
         }
-        out.push_str("</div></section>");
+        out.push_str("</div>");
+        out.push_str(&volume_total(&app.volumes, &usage));
+        out.push_str(&volumes_table(&app.volumes, &usage));
+        out.push_str("</section>");
     }
 
     let unowned = &reading.unowned_pods;
@@ -438,6 +443,124 @@ fn apps_section(shared: &Shared) -> String {
             Unit::Bytes.format(total(|p| p.memory_bytes)),
         ));
     }
+
+    let unowned = unowned_volumes(&reading, &usage);
+    if !unowned.is_empty() {
+        out.push_str(&format!(
+            "<section class=\"group unowned-volumes\"><h3>Volumes not in any App</h3>{}</section>",
+            volumes_table(&unowned, &usage)
+        ));
+    }
+    out
+}
+
+/// Volumes no App owns: claims no App's owner chain reaches, and local-path folders whose claim is gone (data
+/// `local-path-retain` kept after its App was deleted), which have no capacity to show.
+fn unowned_volumes(reading: &KubernetesReading, usage: &VolumeUsage) -> Vec<Volume> {
+    let mut unowned = reading.unowned_volumes.clone();
+    let claimed: std::collections::HashSet<(&str, &str)> = reading
+        .apps
+        .iter()
+        .flat_map(|app| &app.volumes)
+        .chain(&reading.unowned_volumes)
+        .map(|v| (v.namespace.as_str(), v.name.as_str()))
+        .collect();
+    unowned.extend(
+        usage
+            .folders()
+            .filter(|(namespace, claim)| !claimed.contains(&(namespace, claim)))
+            .map(|(namespace, claim)| Volume {
+                namespace: namespace.to_string(),
+                name: claim.to_string(),
+                capacity_bytes: None,
+            }),
+    );
+    unowned.sort_by(|a, b| (&a.namespace, &a.name).cmp(&(&b.namespace, &b.name)));
+    unowned
+}
+
+/// How much of each Volume is used, from the last slow measurement of the local-path folders. Empty when that
+/// measurement failed or is stale (the Storage section says why), so old numbers never look current.
+struct VolumeUsage(std::collections::HashMap<(String, String), u64>);
+
+impl VolumeUsage {
+    fn latest(shared: &Shared) -> Self {
+        let failed = shared
+            .store
+            .source_error(&section_source(MACHINE, Section::StorageBreakdown))
+            .unwrap()
+            .is_some();
+        let folders = shared
+            .store
+            .snapshot::<Vec<VolumeFolder>>(VOLUME_FOLDERS_SNAPSHOT)
+            .unwrap()
+            .filter(|_| !failed)
+            .map(|(_, folders)| folders)
+            .unwrap_or_default();
+        Self(
+            folders
+                .into_iter()
+                .map(|f| ((f.namespace, f.claim), f.used_bytes))
+                .collect(),
+        )
+    }
+
+    /// Every measured folder, by namespace and claim name.
+    fn folders(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0
+            .keys()
+            .map(|(namespace, claim)| (namespace.as_str(), claim.as_str()))
+    }
+
+    /// The used space of `volume`, if its folder was measured.
+    fn of(&self, volume: &Volume) -> Option<u64> {
+        self.0
+            .get(&(volume.namespace.clone(), volume.name.clone()))
+            .copied()
+    }
+}
+
+/// What `volumes` use in all, of their summed capacity; nothing when there are none. Used is "–" while no folder of
+/// theirs has been measured.
+fn volume_total(volumes: &[Volume], usage: &VolumeUsage) -> String {
+    if volumes.is_empty() {
+        return String::new();
+    }
+    let used: Vec<u64> = volumes.iter().filter_map(|v| usage.of(v)).collect();
+    let used = if used.is_empty() {
+        NO_VALUE.to_string()
+    } else {
+        Unit::Bytes.format(used.iter().sum::<u64>() as f64)
+    };
+    let capacity: u64 = volumes.iter().filter_map(|v| v.capacity_bytes).sum();
+    format!(
+        "<p class=\"volume-usage\">Volumes: {} of {}</p>",
+        escape(&used),
+        escape(&Unit::Bytes.format(capacity as f64)),
+    )
+}
+
+/// A table of Volumes, each with its used space and capacity; nothing when there are none.
+fn volumes_table(volumes: &[Volume], usage: &VolumeUsage) -> String {
+    if volumes.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(
+        "<div class=\"volumes-table\"><table><thead><tr><th>Volume</th><th>Used</th><th>Capacity</th></tr></thead><tbody>",
+    );
+    for volume in volumes {
+        let bytes =
+            |b: Option<u64>| b.map_or(NO_VALUE.to_string(), |b| Unit::Bytes.format(b as f64));
+        out.push_str(&format!(
+            "<tr class=\"volume\" data-volume=\"{ns}/{name}\"><th>{ns}/{name}</th>\
+             <td class=\"used\">{}</td><td class=\"capacity\">{}</td></tr>",
+            escape(&bytes(usage.of(volume))),
+            escape(&bytes(volume.capacity_bytes)),
+            ns = escape(&volume.namespace),
+            name = escape(&volume.name),
+        ));
+    }
+    out.push_str("</tbody></table></div>");
     out
 }
 
@@ -455,14 +578,39 @@ async fn app_page(State(shared): State<Arc<Shared>>, Path(name): Path<String>) -
         return (StatusCode::NOT_FOUND, "no such App").into_response();
     };
     let current = match apps_header(&shared, Some(at)) {
-        Ok(header) => format!(
-            "{}{header}<section class=\"pods\"><h2>Pods</h2>{}</section>",
-            app_status(app),
-            pods_table(&app.pods),
-        ),
+        Ok(header) => {
+            let usage = VolumeUsage::latest(&shared);
+            let volumes = if app.volumes.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "<section class=\"volumes\"><h2>Volumes</h2>{}{}</section>",
+                    volume_total(&app.volumes, &usage),
+                    volumes_table(&app.volumes, &usage),
+                )
+            };
+            format!(
+                "{}{header}<section class=\"pods\"><h2>Pods</h2>{}</section>{volumes}",
+                app_status(app),
+                pods_table(&app.pods),
+            )
+        }
         Err(unavailable) => unavailable,
     };
-    let charts = week_charts(&shared, &app_subject(&app.name));
+    let mut charts = week_charts(&shared, &app_subject(&app.name));
+    // Each Volume's used space, for the Volumes the App had when last read: history stays history.
+    for volume in &app.volumes {
+        let subject = volume_subject(&volume.namespace, &volume.name);
+        if shared
+            .store
+            .series_info(&subject, VOLUME_USED_BYTES)
+            .unwrap()
+            .is_some()
+        {
+            let caption = format!("{}/{} used", volume.namespace, volume.name);
+            charts.push_str(&week_chart(&shared, &subject, VOLUME_USED_BYTES, &caption));
+        }
+    }
     let title = escape(&app.name);
     Html(page(
         &format!("{title} · Homelab"),

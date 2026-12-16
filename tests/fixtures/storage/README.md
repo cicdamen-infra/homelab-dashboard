@@ -24,7 +24,10 @@ The tests build this tree in a temporary root (`root_with_folders`). Each file i
 the disk space it takes up (what the breakdown counts, like `du`) is its length on ext4, tmpfs and 9p alike:
 
 - `var/lib/rancher/k3s/agent/containerd/…`: 3 + 2 blocks, so images are **20480** bytes
-- `var/lib/rancher/k3s/storage/…`: 1 block, **4096** bytes of Volumes
+- `var/lib/rancher/k3s/storage/…`: 1 block, **4096** bytes of Volumes, all in
+  `pvc-1234_padel-booker_booker-data`. local-path names each Volume's folder `<PV name>_<namespace>_<PVC name>`; the
+  folder-matching test adds `pvc-5678_agents_workspace-agent-personal` (3 blocks) and two entries that aren't a
+  Volume's folder (a loose file and `lost+found`), which count towards Volumes but match no Volume
 - `var/log/syslog` 2 blocks and `var/log/journal/…` 1, so logs are **12288** bytes
 - `var/lib/libvirt/images/haos.qcow2`: 9 blocks, outside the measured folders
 

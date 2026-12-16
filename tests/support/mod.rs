@@ -13,7 +13,7 @@ use homelab_dashboard::sources::{
     ErrorCounter, FilesystemSpace, KubernetesReading, KubernetesSource, LibvirtSource, LoadAverage,
     MachineReading, MachineSource, Memory, NetworkInterface, NetworkThroughput, PowerEstimate,
     ReadFuture, RootBreakdown, SelfAssessment, SmartSource, SourceError, Sources, StorageSource,
-    StorageSpace, Swap, UsageDetail, Vm, apps_from_cluster_objects,
+    StorageSpace, Swap, UsageDetail, Vm, VolumeFolder, apps_from_cluster_objects,
 };
 use homelab_dashboard::store::Store;
 use http_body_util::BodyExt;
@@ -105,6 +105,7 @@ pub fn breakdown() -> RootBreakdown {
         volumes_bytes: 2 * GIB,
         logs_bytes: GIB / 2,
         other_bytes: 18 * GIB + GIB / 2,
+        volume_folders: Vec::new(),
     }
 }
 
@@ -215,6 +216,32 @@ pub fn empty_cluster() -> ClusterObjects {
         pods: Vec::new(),
         owners: Vec::new(),
         pod_metrics: Ok(Vec::new()),
+        claims: Vec::new(),
+    }
+}
+
+/// A bound PersistentVolumeClaim of `capacity` (a Kubernetes quantity), owned by `owner` (`apiVersion`, kind, name)
+/// if it has one, as a Sandbox's claims are.
+pub fn claim(
+    namespace: &str,
+    name: &str,
+    capacity: &str,
+    owner: Option<(&str, &str, &str)>,
+) -> k8s_openapi::api::core::v1::PersistentVolumeClaim {
+    let owners: Vec<_> = owner.into_iter().map(owner_reference).collect();
+    from_json(serde_json::json!({
+        "metadata": {"namespace": namespace, "name": name, "ownerReferences": owners},
+        "spec": {"resources": {"requests": {"storage": capacity}}},
+        "status": {"phase": "Bound", "capacity": {"storage": capacity}},
+    }))
+}
+
+/// A Volume's local-path folder, as the Storage source measures it.
+pub fn volume_folder(namespace: &str, claim: &str, used_bytes: u64) -> VolumeFolder {
+    VolumeFolder {
+        namespace: namespace.into(),
+        claim: claim.into(),
+        used_bytes,
     }
 }
 

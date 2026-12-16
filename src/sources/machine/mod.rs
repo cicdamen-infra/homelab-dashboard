@@ -17,6 +17,7 @@ pub use net::{NetworkInterface, NetworkThroughput};
 pub use rapl::PowerEstimate;
 pub use storage::{
     FilesystemSpace, HostStorageSource, RawSpace, RootBreakdown, SpaceReader, Statfs, StorageSpace,
+    VolumeFolder,
 };
 pub use usage::{LoadAverage, Swap, UsageDetail};
 
