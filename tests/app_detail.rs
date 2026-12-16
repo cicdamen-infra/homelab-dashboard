@@ -60,6 +60,7 @@ struct PodRow {
     level: String,
 }
 
+/// The row of the Pod `pod` (`namespace/name`) on an App page, if it has one.
 fn pod_row(page: &str, pod: &str) -> Option<PodRow> {
     let row = page
         .split("<tr class=\"pod")
@@ -193,7 +194,7 @@ async fn memory_is_shown_against_its_limit_when_the_pod_has_one() {
 /// Where the 7-day chart labelled `label` on an App page gets its data, unescaped.
 fn week_chart_src(page: &str, label: &str) -> Option<String> {
     let chart = page
-        .split("<figure class=\"week\">")
+        .split("<figure class=\"week-chart\">")
         .skip(1)
         .map(|f| f.split("</figure>").next().unwrap())
         .find(|f| f.contains(&format!("<figcaption>{label}</figcaption>")))?;
@@ -276,4 +277,20 @@ async fn after_kubernetes_fails_the_page_says_so_instead_of_showing_old_pods_as_
     assert!(!page.contains("Synced, Healthy"), "stale Status: {page}");
     // History is still history.
     assert!(week_chart_src(&page, "CPU").is_some(), "{page}");
+}
+
+#[tokio::test]
+async fn a_pod_that_ran_to_completion_is_not_red_though_never_ready() {
+    let mut cluster = agents_cluster();
+    cluster.pods[1] = patched(cluster.pods[1].clone(), |json| {
+        json["status"]["phase"] = "Succeeded".into();
+        json["status"]["containerStatuses"][0]["ready"] = false.into();
+    });
+    let h = collected(cluster).await;
+
+    let (_, page) = get(&h.app, "/apps/agents").await;
+
+    let finished = pod_row(&page, "agents/controller-7d9f-x2x4q").unwrap();
+    assert_eq!(finished.phase, "Succeeded");
+    assert_eq!(finished.level, "normal");
 }

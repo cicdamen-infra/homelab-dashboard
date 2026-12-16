@@ -121,20 +121,31 @@ async fn health(State(shared): State<Arc<Shared>>) -> (StatusCode, &'static str)
 const NO_VALUE: &str = "–";
 
 async fn overview(State(shared): State<Arc<Shared>>) -> Html<String> {
-    let refresh = COLLECT_EVERY.as_secs();
     let machine = machine_card(&shared);
     let apps = apps_section(&shared);
     let vms = vms(&shared);
-    Html(format!(
+    Html(page(
+        "Homelab",
+        &format!(
+            "<h1>Homelab</h1><section><h2>Machine</h2>{machine}</section>\
+             <section class=\"apps\"><h2>Apps</h2>{apps}</section>\
+             <section class=\"vms\"><h2>VMs</h2>{vms}</section>"
+        ),
+        SPARKLINES_JS,
+    ))
+}
+
+/// A whole page titled `title` (already escaped), refreshing itself every collector round, with `body` and then
+/// uPlot and `script` to draw its charts.
+fn page(title: &str, body: &str, script: &str) -> String {
+    let refresh = COLLECT_EVERY.as_secs();
+    format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <meta http-equiv=\"refresh\" content=\"{refresh}\"><title>Homelab</title>\
+         <meta http-equiv=\"refresh\" content=\"{refresh}\"><title>{title}</title>\
          <link rel=\"stylesheet\" href=\"/static/uplot.css\"><style>{STYLE}</style></head><body>\
-         <h1>Homelab</h1><section><h2>Machine</h2>{machine}</section>\
-         <section class=\"apps\"><h2>Apps</h2>{apps}</section>\
-         <section class=\"vms\"><h2>VMs</h2>{vms}</section>\
-         <script src=\"/static/uplot.js\"></script><script>{SPARKLINES_JS}</script></body></html>"
-    ))
+         {body}<script src=\"/static/uplot.js\"></script><script>{script}</script></body></html>"
+    )
 }
 
 const STYLE: &str = "\
@@ -156,10 +167,7 @@ const STYLE: &str = "\
     table{border-collapse:collapse;width:100%;font-size:.9rem}\
     .pods-table{overflow-x:auto}\
     th,td{text-align:left;padding:.3rem .5rem;border-bottom:1px solid #e5e7eb;white-space:nowrap}\
-    tr.level-red th,tr.level-red td{color:#b91c1c}\
-    .weeks{display:flex;flex-wrap:wrap;gap:1rem}\
-    .week{margin:0;flex:1 1 20rem;min-width:0}\
-    .week .chart{height:180px}";
+    tr.level-red th,tr.level-red td{color:#b91c1c}";
 
 /// Draws every `.sparkline .chart` and `.week-chart .chart` on the page from the series its `data-src` points at,
 /// over the window between its `data-from` and `data-to`. Sparklines are bare; week charts get axes. Percent series
@@ -184,20 +192,37 @@ for (const chart of document.querySelectorAll(".sparkline .chart, .week-chart .c
 /// The 24-hour window sparklines are drawn over, ending now. Whole seconds: Safari's Date.parse rejects more than
 /// 3 fractional digits.
 fn sparkline_window(shared: &Shared) -> (Timestamp, Timestamp) {
+    chart_window(shared, RAW_FOR)
+}
+
+/// The window of `length` a chart is drawn over, ending now. Whole seconds, as for [`sparkline_window`].
+fn chart_window(shared: &Shared, length: SignedDuration) -> (Timestamp, Timestamp) {
     let to = shared
         .clock
         .now()
         .round(jiff::Unit::Second)
         .expect("now rounds to a second");
-    (to - RAW_FOR, to)
+    (to - length, to)
+}
+
+/// Where a chart gets `metric` of `subject` from the JSON API, over `from`..`to` in points `step` seconds apart.
+fn series_src(
+    subject: &str,
+    metric: &str,
+    (from, to): (Timestamp, Timestamp),
+    step: u32,
+) -> String {
+    format!(
+        "/api/series/{}/{metric}?from={from}&to={to}&step={step}",
+        path_segment(subject)
+    )
 }
 
 /// A 7-day chart of the series `metric` of `subject`, captioned `caption`, ending now. It gets its data from the
-/// JSON API, one 10-minute point per 10 minutes, so a week is about a thousand points.
+/// JSON API, one point per [`WEEK_STEP_SECONDS`], so a week is about a thousand points.
 fn week_chart(shared: &Shared, subject: &str, metric: &str, caption: &str) -> String {
-    let (_, to) = sparkline_window(shared);
-    let from = to - MINUTES_FOR;
-    let src = format!("/api/series/{subject}/{metric}?from={from}&to={to}&step=600");
+    let (from, to) = chart_window(shared, MINUTES_FOR);
+    let src = series_src(subject, metric, (from, to), WEEK_STEP_SECONDS);
     format!(
         "<figure class=\"week-chart\"><figcaption>{}</figcaption>\
          <div class=\"chart\" data-src=\"{}\" data-from=\"{from}\" data-to=\"{to}\"></div></figure>",
@@ -228,11 +253,7 @@ fn sparkline(
         (None, Some(_)) => "unavailable".to_string(),
         (None, None) => NO_VALUE.to_string(),
     };
-    let src = format!(
-        "/api/series/{}/{}?from={from}&to={to}&step=60",
-        path_segment(subject),
-        series.metric
-    );
+    let src = series_src(subject, &series.metric, (from, to), 60);
     format!(
         "<figure class=\"sparkline\"><figcaption><span class=\"label\">{}</span>\
          <span class=\"value {}\" data-level=\"{}\">{}</span></figcaption>\
@@ -376,34 +397,11 @@ fn machine_card(shared: &Shared) -> String {
 /// Every App with its Status, its Pod count and its CPU and memory sparklines, then the Pods no App owns. When the
 /// Kubernetes source failed in the latest round, only that and when the Apps were last read.
 fn apps_section(shared: &Shared) -> String {
-    let mut out = String::new();
-    let snapshot = shared
-        .store
-        .snapshot::<KubernetesReading>(APPS_SNAPSHOT)
-        .unwrap();
-    let read_at = snapshot
-        .as_ref()
-        .map_or("never".to_string(), |(at, _)| at.to_string());
-    let read_at = format!("<p class=\"read-at\">Last read {read_at}</p>");
-    // The last good round's Statuses would look current, so only say when that was.
-    if let Some(reason) = shared.store.source_error(KUBERNETES).unwrap() {
-        return format!(
-            "<p class=\"unavailable\">Apps unavailable: {}</p>{read_at}",
-            escape(&reason)
-        );
-    }
-    if let Some(reason) = shared
-        .store
-        .source_error(&section_source(KUBERNETES, Section::AppUsage))
-        .unwrap()
-    {
-        out.push_str(&format!(
-            "<p class=\"unavailable\">{} unavailable: {}</p>",
-            Section::AppUsage.title(),
-            escape(&reason)
-        ));
-    }
-    out.push_str(&read_at);
+    let snapshot = apps_snapshot(shared);
+    let mut out = match apps_header(shared, snapshot.as_ref().map(|(at, _)| *at)) {
+        Ok(header) => header,
+        Err(unavailable) => return unavailable,
+    };
     let Some((at, reading)) = snapshot else {
         return out;
     };
@@ -414,17 +412,12 @@ fn apps_section(shared: &Shared) -> String {
         let latest = shared.store.latest_round(&subject).unwrap();
         // Only this round's values: an App whose metrics are missing now shows none rather than old ones.
         let latest = latest.filter(|round| round.at == at);
-        let level = app.level();
         out.push_str(&format!(
             "<section class=\"group app\"><h3><a href=\"{}\">{}</a></h3>\
-             <p class=\"status {}\" data-level=\"{}\">{}, {}</p><p class=\"pods\">{}</p>\
-             <div class=\"sparklines\">",
+             {}<p class=\"pods\">{}</p><div class=\"sparklines\">",
             escape(&app_path(&app.name)),
             escape(&app.name),
-            level.css_class(),
-            level.key(),
-            escape(&app.sync),
-            escape(&app.health),
+            app_status(app),
             count(app.pods.len(), "Pod"),
         ));
         for series in shared.store.series_of(&subject).unwrap() {
@@ -455,118 +448,93 @@ fn app_path(name: &str) -> String {
 
 /// `GET /apps/{name}`: one App's detail page, with its Pods. 404 for an App the last reading doesn't have.
 async fn app_page(State(shared): State<Arc<Shared>>, Path(name): Path<String>) -> Response {
-    let snapshot = shared
-        .store
-        .snapshot::<KubernetesReading>(APPS_SNAPSHOT)
-        .unwrap();
-    let Some(app) = snapshot
-        .as_ref()
-        .and_then(|(_, reading)| reading.apps.iter().find(|a| a.name == name))
-    else {
+    let Some((at, reading)) = apps_snapshot(&shared) else {
         return (StatusCode::NOT_FOUND, "no such App").into_response();
     };
-    let refresh = COLLECT_EVERY.as_secs();
-    let title = escape(&app.name);
-    let read_at = snapshot
-        .as_ref()
-        .map_or("never".to_string(), |(at, _)| at.to_string());
-    let read_at = format!("<p class=\"read-at\">Last read {read_at}</p>");
-    // As on the overview: the last good round's Status and Pods would look current, so only say when that was.
-    let current = match shared.store.source_error(KUBERNETES).unwrap() {
-        Some(reason) => format!(
-            "<p class=\"unavailable\">Apps unavailable: {}</p>{read_at}",
-            escape(&reason)
+    let Some(app) = reading.apps.iter().find(|a| a.name == name) else {
+        return (StatusCode::NOT_FOUND, "no such App").into_response();
+    };
+    let current = match apps_header(&shared, Some(at)) {
+        Ok(header) => format!(
+            "{}{header}<section class=\"pods\"><h2>Pods</h2>{}</section>",
+            app_status(app),
+            pods_table(&app.pods),
         ),
-        None => {
-            let level = app.level();
-            let usage_error = shared
-                .store
-                .source_error(&section_source(KUBERNETES, Section::AppUsage))
-                .unwrap()
-                .map_or(String::new(), |reason| {
-                    format!(
-                        "<p class=\"unavailable\">{} unavailable: {}</p>",
-                        Section::AppUsage.title(),
-                        escape(&reason)
-                    )
-                });
-            format!(
-                "<p class=\"status {}\" data-level=\"{}\">{}, {}</p>{usage_error}{read_at}\
-                 <section class=\"pods\"><h2>Pods</h2>{}</section>",
-                level.css_class(),
-                level.key(),
-                escape(&app.sync),
-                escape(&app.health),
-                pods_table(&app.pods),
-            )
-        }
+        Err(unavailable) => unavailable,
     };
     let charts = week_charts(&shared, &app_subject(&app.name));
-    Html(format!(
-        "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <meta http-equiv=\"refresh\" content=\"{refresh}\"><title>{title} · Homelab</title>\
-         <link rel=\"stylesheet\" href=\"/static/uplot.css\"><style>{STYLE}</style></head><body>\
-         <p><a href=\"/\">Homelab</a></p><h1>{title}</h1>{current}\
-         <section class=\"history\"><h2>Last 7 days</h2>{charts}</section>\
-         <script src=\"/static/uplot.js\"></script><script>{WEEK_CHARTS_JS}</script></body></html>"
+    let title = escape(&app.name);
+    Html(page(
+        &format!("{title} · Homelab"),
+        &format!(
+            "<p><a href=\"/\">Homelab</a></p><h1>{title}</h1>{current}\
+             <section class=\"history\"><h2>Last 7 days</h2>{charts}</section>"
+        ),
+        SPARKLINES_JS,
     ))
     .into_response()
 }
 
-/// How far apart the points of a 7-day chart are: 10 minutes, about a thousand points a week.
+/// The Apps as last read, and when.
+fn apps_snapshot(shared: &Shared) -> Option<(Timestamp, KubernetesReading)> {
+    shared
+        .store
+        .snapshot::<KubernetesReading>(APPS_SNAPSHOT)
+        .unwrap()
+}
+
+/// What every page showing Apps says first: when they were last read (`read_at`), and whether their CPU and memory
+/// could be read. `Err` when the Kubernetes source failed in the latest round: then only that and when the Apps were
+/// last read, as the last good round's Statuses and Pods would look current.
+fn apps_header(shared: &Shared, read_at: Option<Timestamp>) -> Result<String, String> {
+    let read_at = read_at.map_or("never".to_string(), |at| at.to_string());
+    let read_at = format!("<p class=\"read-at\">Last read {read_at}</p>");
+    if let Some(reason) = shared.store.source_error(KUBERNETES).unwrap() {
+        return Err(format!(
+            "<p class=\"unavailable\">Apps unavailable: {}</p>{read_at}",
+            escape(&reason)
+        ));
+    }
+    let usage_error = shared
+        .store
+        .source_error(&section_source(KUBERNETES, Section::AppUsage))
+        .unwrap()
+        .map_or(String::new(), |reason| {
+            format!(
+                "<p class=\"unavailable\">{} unavailable: {}</p>",
+                Section::AppUsage.title(),
+                escape(&reason)
+            )
+        });
+    Ok(format!("{usage_error}{read_at}"))
+}
+
+/// An App's Status, coloured.
+fn app_status(app: &crate::sources::App) -> String {
+    let level = app.level();
+    format!(
+        "<p class=\"status {}\" data-level=\"{}\">{}, {}</p>",
+        level.css_class(),
+        level.key(),
+        escape(&app.sync),
+        escape(&app.health),
+    )
+}
+
+/// How far apart the points of a 7-day chart are: 10 minutes.
 const WEEK_STEP_SECONDS: u32 = 600;
 
 /// A 7-day chart of each of `subject`'s Series, from the history the store keeps (1-minute points past the last 24
-/// hours), averaged further into [`WEEK_STEP_SECONDS`] points.
+/// hours).
 fn week_charts(shared: &Shared, subject: &str) -> String {
-    let to = shared
-        .clock
-        .now()
-        .round(jiff::Unit::Second)
-        .expect("now rounds to a second");
-    let from = to - MINUTES_FOR;
-    let mut out = String::from("<div class=\"weeks\">");
-    for series in shared.store.series_of(subject).unwrap() {
-        let src = format!(
-            "/api/series/{}/{}?from={from}&to={to}&step={WEEK_STEP_SECONDS}",
-            path_segment(subject),
-            series.metric
-        );
-        out.push_str(&format!(
-            "<figure class=\"week\"><figcaption>{}</figcaption>\
-             <div class=\"chart\" data-src=\"{}\" data-from=\"{from}\" data-to=\"{to}\"></div></figure>",
-            escape(&series.label),
-            escape(&src),
-        ));
-    }
-    out.push_str("</div>");
-    out
+    shared
+        .store
+        .series_of(subject)
+        .unwrap()
+        .iter()
+        .map(|series| week_chart(shared, subject, &series.metric, &series.label))
+        .collect()
 }
-
-/// Draws every `.week .chart` on the page like [`SPARKLINES_JS`] does sparklines, but larger and with axes, as the
-/// owner reads values and days off them.
-const WEEK_CHARTS_JS: &str = r##"
-const formats = {
-  cores: v => v < 1 ? Math.round(v * 1000) + "m" : v.toFixed(2),
-  bytes: v => { const u = ["B", "KiB", "MiB", "GiB", "TiB"]; let i = 0;
-                while (Math.abs(v) >= 1024 && i < u.length - 1) { v /= 1024; i++; }
-                return v.toFixed(i ? 1 : 0) + " " + u[i]; },
-};
-for (const chart of document.querySelectorAll(".week .chart")) {
-  const from = Date.parse(chart.dataset.from), to = Date.parse(chart.dataset.to);
-  fetch(chart.dataset.src).then(r => r.json()).then(s => {
-    const format = formats[s.unit] || (v => String(v));
-    new uPlot({
-      width: chart.clientWidth || 320, height: 180, ms: 1,
-      legend: {show: false},
-      scales: {x: {time: true, range: () => [from, to]}},
-      axes: [{}, {size: 64, values: (u, vals) => vals.map(format)}],
-      series: [{}, {stroke: "#2563eb", width: 1.5, fill: "rgba(37,99,235,0.12)", points: {show: false}}],
-    }, [s.t, s.v], chart);
-  }).catch(() => chart.classList.add("failed"));
-}
-"##;
 
 /// A table of Pods: each with its phase, restarts, CPU and memory, red when crash-looping or not ready.
 fn pods_table(pods: &[crate::sources::Pod]) -> String {
