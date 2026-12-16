@@ -95,6 +95,19 @@ pub struct Pod {
     pub memory_limit_bytes: Option<u64>,
 }
 
+impl Pod {
+    /// A Pod that is crash-looping or not ready shows red, whatever its App's Status. A Pod that ran to completion
+    /// (`Succeeded`, such as a finished Job's) is never ready and needn't be.
+    pub fn level(&self) -> Level {
+        let crash_looping = self.waiting_reason.as_deref() == Some("CrashLoopBackOff");
+        if crash_looping || (!self.ready && self.phase != "Succeeded") {
+            Level::Red
+        } else {
+            Level::Normal
+        }
+    }
+}
+
 /// The objects the mapping needs, as listed from the API (or recorded from it).
 #[derive(Clone)]
 pub struct ClusterObjects {

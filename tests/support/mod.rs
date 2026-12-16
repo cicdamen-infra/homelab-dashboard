@@ -297,7 +297,7 @@ pub fn pod_metrics(
     }))
 }
 
-fn from_json<T: serde::de::DeserializeOwned>(json: serde_json::Value) -> T {
+pub fn from_json<T: serde::de::DeserializeOwned>(json: serde_json::Value) -> T {
     serde_json::from_value(json).unwrap()
 }
 
@@ -496,9 +496,11 @@ pub async fn assert_machine_series_shown(
     series
 }
 
-/// The section of `page` headed `heading`: everything up to the next section.
+/// The section of `page` headed `heading` (as text, or as a link): everything up to the next section.
 pub fn section<'a>(page: &'a str, heading: &str) -> Option<&'a str> {
-    let start = page.find(&format!(">{heading}</h3>"))?;
+    let start = page
+        .find(&format!(">{heading}</h3>"))
+        .or_else(|| page.find(&format!(">{heading}</a></h3>")))?;
     let rest = &page[start..];
     Some(rest.split("</section>").next().unwrap())
 }
