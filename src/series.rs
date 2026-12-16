@@ -678,8 +678,6 @@ fn capitalise(word: &str) -> String {
     })
 }
 
-/// An App's Series, under its own subject ([`crate::store::app_subject`]): CPU and memory summed over its Pods. Left
-/// out when metrics-server could not be read.
 /// A Volume's Series, from its local-path folder in the slow measurement: its used space, stored under
 /// [`crate::store::volume_subject`].
 pub fn volume_series(folder: &VolumeFolder) -> Vec<SeriesReading> {
@@ -695,6 +693,8 @@ pub fn volume_series(folder: &VolumeFolder) -> Vec<SeriesReading> {
 /// The metric of a Volume's used space.
 pub const VOLUME_USED_BYTES: &str = "used_bytes";
 
+/// An App's Series, under its own subject ([`crate::store::app_subject`]): CPU and memory summed over its Pods. Left
+/// out when metrics-server could not be read.
 pub fn app_series(app: &App) -> Vec<SeriesReading> {
     let mut series = Vec::new();
     if let Some(cores) = app.cpu_cores {

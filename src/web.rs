@@ -447,8 +447,9 @@ fn apps_section(shared: &Shared) -> String {
     let unowned = unowned_volumes(&reading, &usage);
     if !unowned.is_empty() {
         out.push_str(&format!(
-            "<section class=\"group unowned-volumes\"><h3>Volumes not in any App</h3>{}</section>",
-            volumes_table(&unowned, &usage)
+            "<section class=\"group unowned-volumes\"><h3>Volumes not in any App</h3>{}{}</section>",
+            volumes_table(&unowned, &usage),
+            volume_week_charts(shared, &unowned),
         ));
     }
     out
@@ -540,6 +541,36 @@ fn volume_total(volumes: &[Volume], usage: &VolumeUsage) -> String {
     )
 }
 
+/// A page's Volumes section: what they use in all, and each one; nothing when there are none.
+fn volumes_section(volumes: &[Volume], usage: &VolumeUsage) -> String {
+    if volumes.is_empty() {
+        return String::new();
+    }
+    format!(
+        "<section class=\"volumes\"><h2>Volumes</h2>{}{}</section>",
+        volume_total(volumes, usage),
+        volumes_table(volumes, usage),
+    )
+}
+
+/// A 7-day chart of each Volume's used space, for those whose used space was ever measured.
+fn volume_week_charts(shared: &Shared, volumes: &[Volume]) -> String {
+    let mut out = String::new();
+    for volume in volumes {
+        let subject = volume_subject(&volume.namespace, &volume.name);
+        if shared
+            .store
+            .series_info(&subject, VOLUME_USED_BYTES)
+            .unwrap()
+            .is_some()
+        {
+            let caption = format!("{}/{} used", volume.namespace, volume.name);
+            out.push_str(&week_chart(shared, &subject, VOLUME_USED_BYTES, &caption));
+        }
+    }
+    out
+}
+
 /// A table of Volumes, each with its used space and capacity; nothing when there are none.
 fn volumes_table(volumes: &[Volume], usage: &VolumeUsage) -> String {
     if volumes.is_empty() {
@@ -579,16 +610,7 @@ async fn app_page(State(shared): State<Arc<Shared>>, Path(name): Path<String>) -
     };
     let current = match apps_header(&shared, Some(at)) {
         Ok(header) => {
-            let usage = VolumeUsage::latest(&shared);
-            let volumes = if app.volumes.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "<section class=\"volumes\"><h2>Volumes</h2>{}{}</section>",
-                    volume_total(&app.volumes, &usage),
-                    volumes_table(&app.volumes, &usage),
-                )
-            };
+            let volumes = volumes_section(&app.volumes, &VolumeUsage::latest(&shared));
             format!(
                 "{}{header}<section class=\"pods\"><h2>Pods</h2>{}</section>{volumes}",
                 app_status(app),
@@ -598,19 +620,8 @@ async fn app_page(State(shared): State<Arc<Shared>>, Path(name): Path<String>) -
         Err(unavailable) => unavailable,
     };
     let mut charts = week_charts(&shared, &app_subject(&app.name));
-    // Each Volume's used space, for the Volumes the App had when last read: history stays history.
-    for volume in &app.volumes {
-        let subject = volume_subject(&volume.namespace, &volume.name);
-        if shared
-            .store
-            .series_info(&subject, VOLUME_USED_BYTES)
-            .unwrap()
-            .is_some()
-        {
-            let caption = format!("{}/{} used", volume.namespace, volume.name);
-            charts.push_str(&week_chart(&shared, &subject, VOLUME_USED_BYTES, &caption));
-        }
-    }
+    // For the Volumes the App had when last read: history stays history.
+    charts.push_str(&volume_week_charts(&shared, &app.volumes));
     let title = escape(&app.name);
     Html(page(
         &format!("{title} · Homelab"),

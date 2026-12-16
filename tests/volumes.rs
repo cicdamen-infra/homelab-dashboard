@@ -308,3 +308,23 @@ async fn when_the_folders_cannot_be_measured_used_space_is_not_shown_from_an_old
     );
     assert_eq!(volume_total(card), Some("Volumes: – of 1.0 GiB"));
 }
+
+#[tokio::test]
+async fn an_unowned_volume_has_a_7_day_chart_on_the_overview() {
+    let h = collected(
+        padel_booker_cluster(),
+        vec![
+            volume_folder("old-app", "data", 40 * MIB),
+            volume_folder("padel-booker", "booker-data", 120 * MIB),
+        ],
+    )
+    .await;
+
+    let (_, page) = get(&h.app, "/").await;
+
+    let src = week_chart_src(unowned_volumes(&page), "old-app/data used")
+        .unwrap_or_else(|| panic!("no chart: {page}"));
+    let (status, series) = get_json(&h.app, &src).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(series["v"][0].as_f64().unwrap(), (40 * MIB) as f64);
+}
