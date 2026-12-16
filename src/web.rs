@@ -25,6 +25,7 @@ use crate::{COLLECT_EVERY, Shared};
 pub(crate) fn router(shared: Arc<Shared>) -> Router {
     Router::new()
         .route("/", get(overview))
+        .route("/apps/{name}", get(app_page))
         .route("/health", get(health))
         .route("/api/series/{subject}/{metric}", get(series))
         .route("/static/uplot.js", get(uplot_js))
@@ -151,7 +152,14 @@ const STYLE: &str = "\
     .vm h3{font-size:1rem;margin:1.25rem 0 .5rem;border-bottom:1px solid #e5e7eb}\
     .vm .state{font-weight:400;margin-left:.5rem}\
     .level-amber{color:#b45309;font-weight:600}\
-    .level-red{color:#b91c1c;font-weight:700}";
+    .level-red{color:#b91c1c;font-weight:700}\
+    table{border-collapse:collapse;width:100%;font-size:.9rem}\
+    .pods-table{overflow-x:auto}\
+    th,td{text-align:left;padding:.3rem .5rem;border-bottom:1px solid #e5e7eb;white-space:nowrap}\
+    tr.level-red th,tr.level-red td{color:#b91c1c}\
+    .weeks{display:flex;flex-wrap:wrap;gap:1rem}\
+    .week{margin:0;flex:1 1 20rem;min-width:0}\
+    .week .chart{height:180px}";
 
 /// Draws every `.sparkline .chart` and `.week-chart .chart` on the page from the series its `data-src` points at,
 /// over the window between its `data-from` and `data-to`. Sparklines are bare; week charts get axes. Percent series
@@ -408,9 +416,10 @@ fn apps_section(shared: &Shared) -> String {
         let latest = latest.filter(|round| round.at == at);
         let level = app.level();
         out.push_str(&format!(
-            "<section class=\"group app\"><h3>{}</h3>\
+            "<section class=\"group app\"><h3><a href=\"{}\">{}</a></h3>\
              <p class=\"status {}\" data-level=\"{}\">{}, {}</p><p class=\"pods\">{}</p>\
              <div class=\"sparklines\">",
+            escape(&app_path(&app.name)),
             escape(&app.name),
             level.css_class(),
             level.key(),
@@ -436,6 +445,171 @@ fn apps_section(shared: &Shared) -> String {
             Unit::Bytes.format(total(|p| p.memory_bytes)),
         ));
     }
+    out
+}
+
+/// Where an App's detail page is.
+fn app_path(name: &str) -> String {
+    format!("/apps/{}", path_segment(name))
+}
+
+/// `GET /apps/{name}`: one App's detail page, with its Pods. 404 for an App the last reading doesn't have.
+async fn app_page(State(shared): State<Arc<Shared>>, Path(name): Path<String>) -> Response {
+    let snapshot = shared
+        .store
+        .snapshot::<KubernetesReading>(APPS_SNAPSHOT)
+        .unwrap();
+    let Some(app) = snapshot
+        .as_ref()
+        .and_then(|(_, reading)| reading.apps.iter().find(|a| a.name == name))
+    else {
+        return (StatusCode::NOT_FOUND, "no such App").into_response();
+    };
+    let refresh = COLLECT_EVERY.as_secs();
+    let title = escape(&app.name);
+    let read_at = snapshot
+        .as_ref()
+        .map_or("never".to_string(), |(at, _)| at.to_string());
+    let read_at = format!("<p class=\"read-at\">Last read {read_at}</p>");
+    // As on the overview: the last good round's Status and Pods would look current, so only say when that was.
+    let current = match shared.store.source_error(KUBERNETES).unwrap() {
+        Some(reason) => format!(
+            "<p class=\"unavailable\">Apps unavailable: {}</p>{read_at}",
+            escape(&reason)
+        ),
+        None => {
+            let level = app.level();
+            let usage_error = shared
+                .store
+                .source_error(&section_source(KUBERNETES, Section::AppUsage))
+                .unwrap()
+                .map_or(String::new(), |reason| {
+                    format!(
+                        "<p class=\"unavailable\">{} unavailable: {}</p>",
+                        Section::AppUsage.title(),
+                        escape(&reason)
+                    )
+                });
+            format!(
+                "<p class=\"status {}\" data-level=\"{}\">{}, {}</p>{usage_error}{read_at}\
+                 <section class=\"pods\"><h2>Pods</h2>{}</section>",
+                level.css_class(),
+                level.key(),
+                escape(&app.sync),
+                escape(&app.health),
+                pods_table(&app.pods),
+            )
+        }
+    };
+    let charts = week_charts(&shared, &app_subject(&app.name));
+    Html(format!(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <meta http-equiv=\"refresh\" content=\"{refresh}\"><title>{title} · Homelab</title>\
+         <link rel=\"stylesheet\" href=\"/static/uplot.css\"><style>{STYLE}</style></head><body>\
+         <p><a href=\"/\">Homelab</a></p><h1>{title}</h1>{current}\
+         <section class=\"history\"><h2>Last 7 days</h2>{charts}</section>\
+         <script src=\"/static/uplot.js\"></script><script>{WEEK_CHARTS_JS}</script></body></html>"
+    ))
+    .into_response()
+}
+
+/// How far apart the points of a 7-day chart are: 10 minutes, about a thousand points a week.
+const WEEK_STEP_SECONDS: u32 = 600;
+
+/// A 7-day chart of each of `subject`'s Series, from the history the store keeps (1-minute points past the last 24
+/// hours), averaged further into [`WEEK_STEP_SECONDS`] points.
+fn week_charts(shared: &Shared, subject: &str) -> String {
+    let to = shared
+        .clock
+        .now()
+        .round(jiff::Unit::Second)
+        .expect("now rounds to a second");
+    let from = to - MINUTES_FOR;
+    let mut out = String::from("<div class=\"weeks\">");
+    for series in shared.store.series_of(subject).unwrap() {
+        let src = format!(
+            "/api/series/{}/{}?from={from}&to={to}&step={WEEK_STEP_SECONDS}",
+            path_segment(subject),
+            series.metric
+        );
+        out.push_str(&format!(
+            "<figure class=\"week\"><figcaption>{}</figcaption>\
+             <div class=\"chart\" data-src=\"{}\" data-from=\"{from}\" data-to=\"{to}\"></div></figure>",
+            escape(&series.label),
+            escape(&src),
+        ));
+    }
+    out.push_str("</div>");
+    out
+}
+
+/// Draws every `.week .chart` on the page like [`SPARKLINES_JS`] does sparklines, but larger and with axes, as the
+/// owner reads values and days off them.
+const WEEK_CHARTS_JS: &str = r##"
+const formats = {
+  cores: v => v < 1 ? Math.round(v * 1000) + "m" : v.toFixed(2),
+  bytes: v => { const u = ["B", "KiB", "MiB", "GiB", "TiB"]; let i = 0;
+                while (Math.abs(v) >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+                return v.toFixed(i ? 1 : 0) + " " + u[i]; },
+};
+for (const chart of document.querySelectorAll(".week .chart")) {
+  const from = Date.parse(chart.dataset.from), to = Date.parse(chart.dataset.to);
+  fetch(chart.dataset.src).then(r => r.json()).then(s => {
+    const format = formats[s.unit] || (v => String(v));
+    new uPlot({
+      width: chart.clientWidth || 320, height: 180, ms: 1,
+      legend: {show: false},
+      scales: {x: {time: true, range: () => [from, to]}},
+      axes: [{}, {size: 64, values: (u, vals) => vals.map(format)}],
+      series: [{}, {stroke: "#2563eb", width: 1.5, fill: "rgba(37,99,235,0.12)", points: {show: false}}],
+    }, [s.t, s.v], chart);
+  }).catch(() => chart.classList.add("failed"));
+}
+"##;
+
+/// A table of Pods: each with its phase, restarts, CPU and memory, red when crash-looping or not ready.
+fn pods_table(pods: &[crate::sources::Pod]) -> String {
+    let mut out = String::from(
+        "<div class=\"pods-table\"><table><thead><tr><th>Pod</th><th>Phase</th><th>Restarts</th><th>CPU</th><th>Memory</th></tr></thead><tbody>",
+    );
+    for pod in pods {
+        let level = pod.level();
+        // Why a container waits says more than the phase: a crash-looping Pod is still `Running`.
+        let phase = match &pod.waiting_reason {
+            Some(reason) => format!("{} ({reason})", pod.phase),
+            None => pod.phase.clone(),
+        };
+        let cpu = pod
+            .cpu_cores
+            .map_or(NO_VALUE.to_string(), |v| Unit::Cores.format(v));
+        let memory = match (pod.memory_bytes, pod.memory_limit_bytes) {
+            (Some(used), Some(limit)) if limit > 0 => format!(
+                "{} of {} ({:.0}%)",
+                Unit::Bytes.format(used),
+                Unit::Bytes.format(limit as f64),
+                used / limit as f64 * 100.0
+            ),
+            (Some(used), _) => Unit::Bytes.format(used),
+            (None, _) => NO_VALUE.to_string(),
+        };
+        out.push_str(&format!(
+            "<tr class=\"pod {}\" data-pod=\"{}/{}\" data-level=\"{}\">\
+             <th>{}/{}</th><td class=\"phase\">{}</td><td class=\"restarts\">{}</td>\
+             <td class=\"cpu\">{}</td><td class=\"memory\">{}</td></tr>",
+            level.css_class(),
+            escape(&pod.namespace),
+            escape(&pod.name),
+            level.key(),
+            escape(&pod.namespace),
+            escape(&pod.name),
+            escape(&phase),
+            pod.restarts,
+            escape(&cpu),
+            escape(&memory),
+        ));
+    }
+    out.push_str("</tbody></table></div>");
     out
 }
 
