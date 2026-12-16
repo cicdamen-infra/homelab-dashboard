@@ -60,7 +60,7 @@ pub struct StorageSpace {
 
 /// What fills the root filesystem, in bytes of disk space taken up (allocated blocks, like `du`), so the parts add up
 /// against the filesystem's used space even with sparse files.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RootBreakdown {
     /// The containerd folder: container images and their unpacked layers.
     pub images_bytes: u64,
@@ -70,6 +70,36 @@ pub struct RootBreakdown {
     pub logs_bytes: u64,
     /// The rest of the used space of `/`.
     pub other_bytes: u64,
+    /// Each Volume's own folder in the local-path storage folder, by namespace and claim name.
+    pub volume_folders: Vec<VolumeFolder>,
+}
+
+/// One Volume's folder in the k3s local-path storage folder, measured like the rest of the breakdown.
+///
+/// local-path names each folder `<PV name>_<namespace>_<PVC name>`. Namespaces and PVC names can't contain `_`,
+/// so the name splits unambiguously, and the folder is matched to its Volume by namespace and claim name.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct VolumeFolder {
+    pub namespace: String,
+    /// The name of the PersistentVolumeClaim the folder was made for.
+    pub claim: String,
+    pub used_bytes: u64,
+}
+
+impl VolumeFolder {
+    /// The Volume a local-path folder named `name` belongs to: `None` for a name local-path doesn't make.
+    fn of_folder(name: &str, used_bytes: u64) -> Option<Self> {
+        let mut parts = name.split('_');
+        let (volume, namespace, claim) = (parts.next()?, parts.next()?, parts.next()?);
+        if parts.next().is_some() || [volume, namespace, claim].iter().any(|p| p.is_empty()) {
+            return None;
+        }
+        Some(Self {
+            namespace: namespace.to_string(),
+            claim: claim.to_string(),
+            used_bytes,
+        })
+    }
 }
 
 /// statfs, as the Storage source needs it: what it says about the filesystem holding `path`.
@@ -187,7 +217,7 @@ impl StorageSource for HostStorageSource {
         let root = self.host_path("/");
         let measure = |folder: &str| folder_bytes(&root.join(folder));
         let images_bytes = measure(IMAGES_FOLDER);
-        let volumes_bytes = measure(VOLUMES_FOLDER);
+        let (volumes_bytes, volume_folders) = volumes(&root.join(VOLUMES_FOLDER));
         let logs_bytes = measure(LOGS_FOLDER);
         let used = filesystem_space("/", self.raw_space("/")?).used_bytes;
         Ok(RootBreakdown {
@@ -195,6 +225,7 @@ impl StorageSource for HostStorageSource {
             volumes_bytes,
             logs_bytes,
             other_bytes: used.saturating_sub(images_bytes + volumes_bytes + logs_bytes),
+            volume_folders,
         })
     }
 }
@@ -206,6 +237,29 @@ fn filesystem_space(mount: &str, raw: RawSpace) -> FilesystemSpace {
         used_bytes: raw.total_bytes.saturating_sub(raw.free_bytes),
         free_bytes: raw.available_bytes,
     }
+}
+
+/// What the local-path storage folder takes up in all, and each Volume folder in it, sorted by namespace and claim.
+/// Each entry is walked once: the total is the sum of the entries.
+fn volumes(storage: &Path) -> (u64, Vec<VolumeFolder>) {
+    let Ok(entries) = fs::read_dir(storage) else {
+        return (0, Vec::new());
+    };
+    let mut total = 0;
+    let mut folders = Vec::new();
+    for entry in entries.flatten() {
+        let bytes = folder_bytes(&entry.path());
+        total += bytes;
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        if let Some(folder) = is_dir
+            .then(|| VolumeFolder::of_folder(&entry.file_name().to_string_lossy(), bytes))
+            .flatten()
+        {
+            folders.push(folder);
+        }
+    }
+    folders.sort_by(|a, b| (&a.namespace, &a.claim).cmp(&(&b.namespace, &b.claim)));
+    (total, folders)
 }
 
 fn read_sectors(path: &Path) -> Result<u64, SourceError> {

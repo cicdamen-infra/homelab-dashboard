@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use k8s_openapi::api::apps::v1::ReplicaSet;
 use k8s_openapi::api::batch::v1::Job;
-use k8s_openapi::api::core::v1::Pod;
+use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod};
 use kube::api::{ApiResource, DynamicObject, GroupVersionKind, ListParams, ObjectList};
 use kube::{Api, Client, Config};
 use serde::de::DeserializeOwned;
@@ -61,14 +61,16 @@ impl KubeSource {
         let pods = Api::<Pod>::all(client.clone());
         let replica_sets = Api::<ReplicaSet>::all(client.clone());
         let jobs = Api::<Job>::all(client.clone());
+        let claims = Api::<PersistentVolumeClaim>::all(client.clone());
 
-        let (applications, pods, replica_sets, jobs, sandboxes, pod_metrics) = tokio::join!(
+        let (applications, pods, replica_sets, jobs, sandboxes, pod_metrics, claims) = tokio::join!(
             applications.list(&lp),
             pods.list(&lp),
             replica_sets.list_metadata(&lp),
             jobs.list_metadata(&lp),
             sandboxes.list_metadata(&lp),
             pod_metrics.list(&lp),
+            claims.list(&lp),
         );
 
         let mut owners = Vec::new();
@@ -98,6 +100,7 @@ impl KubeSource {
         Ok(ClusterObjects {
             applications: convert(applications.map_err(failed("Argo CD Applications"))?)?,
             pods: pods.map_err(failed("Pods"))?.items,
+            claims: claims.map_err(failed("PersistentVolumeClaims"))?.items,
             owners,
             // metrics-server failing only costs the CPU and memory; the Apps and their Statuses still show.
             pod_metrics: pod_metrics

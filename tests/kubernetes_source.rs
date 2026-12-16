@@ -24,6 +24,7 @@ fn recording() -> KubernetesReading {
         pods: recorded("pods.json"),
         owners: recorded("owners.json"),
         pod_metrics: Ok(recorded("podmetrics.json")),
+        claims: Vec::new(),
     })
 }
 

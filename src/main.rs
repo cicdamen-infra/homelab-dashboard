@@ -9,18 +9,21 @@
 //! - `HD_LIBVIRT_SOCKET`: libvirt's read-only socket, as mounted (default `/var/run/libvirt/libvirt-sock-ro`). It must
 //!   be a read-only one: a path whose file name ends in `-sock-ro`.
 //! - `HD_VIRSH`: the `virsh` to run (default `virsh`, found on `PATH`)
+//! - `HD_USERNAME` and `HD_PASSWORD`: the login every page and the JSON API ask for (HTTP Basic auth; `/health`
+//!   stays open). Set both, from a Secret, or neither: without them the dashboard is open to anyone who reaches it
+//!   (ADR-0005).
 
 use std::env;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use homelab_dashboard::Dashboard;
 use homelab_dashboard::clock::SystemClock;
 use homelab_dashboard::sources::{
     DEFAULT_LIBVIRT_SOCKET, HostStorageSource, KubeSource, ProcMachineSource, SmartFileSource,
     Sources, VirshLibvirtSource,
 };
 use homelab_dashboard::store::Store;
+use homelab_dashboard::{Dashboard, Login};
 
 fn setting(name: &str, default: &str) -> String {
     env::var(name).unwrap_or_else(|_| default.to_string())
@@ -51,6 +54,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?),
     };
     let app = Dashboard::new(sources, store, clock);
+    let app = match login()? {
+        Some(login) => app.with_login(login),
+        None => {
+            eprintln!("HD_USERNAME and HD_PASSWORD are not set: the dashboard has no login");
+            app
+        }
+    };
 
     tokio::spawn(app.clone().run_collector());
     // Folder walks (what fills /) in a task of their own, so they never delay a collector round.
@@ -66,6 +76,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_graceful_shutdown(shutdown())
         .await?;
     Ok(())
+}
+
+/// The login from `HD_USERNAME` and `HD_PASSWORD`: none when neither is set, an error when only one is.
+fn login() -> Result<Option<Login>, String> {
+    match (env::var("HD_USERNAME"), env::var("HD_PASSWORD")) {
+        (Ok(username), Ok(password)) => Login::new(&username, &password)
+            .map(Some)
+            .map_err(|e| format!("HD_USERNAME and HD_PASSWORD: {e}")),
+        (Err(_), Err(_)) => Ok(None),
+        _ => Err("set both HD_USERNAME and HD_PASSWORD, or neither".into()),
+    }
 }
 
 /// Resolve on SIGTERM (Kubernetes stopping the Pod) or Ctrl-C.

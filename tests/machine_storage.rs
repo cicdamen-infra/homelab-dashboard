@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use homelab_dashboard::sources::{
     FilesystemSpace, HostStorageSource, RawSpace, RootBreakdown, SpaceReader, StorageSource,
+    VolumeFolder,
 };
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -232,15 +233,65 @@ fn breakdown_measures_images_volumes_and_logs_and_the_rest_is_other() {
 
     let breakdown = source_with_100000_used(root.path()).breakdown().unwrap();
 
+    let RootBreakdown {
+        images_bytes,
+        volumes_bytes,
+        logs_bytes,
+        other_bytes,
+        ..
+    } = breakdown;
     assert_eq!(
-        breakdown,
-        RootBreakdown {
-            images_bytes: 20_480,
-            volumes_bytes: 4_096,
-            logs_bytes: 12_288,
-            other_bytes: 63_136,
-        }
+        (images_bytes, volumes_bytes, logs_bytes, other_bytes),
+        (20_480, 4_096, 12_288, 63_136)
     );
+}
+
+#[test]
+fn each_local_path_folder_is_matched_to_its_volume_by_namespace_and_claim_name() {
+    let root = root_with_folders();
+    let r = root.path();
+    file(
+        r,
+        "var/lib/rancher/k3s/storage/pvc-5678_agents_workspace-agent-personal/home/.bashrc",
+        2,
+    );
+    file(
+        r,
+        "var/lib/rancher/k3s/storage/pvc-5678_agents_workspace-agent-personal/repo/README.md",
+        1,
+    );
+    // Neither is a Volume's folder: a file of its own, and a folder whose name isn't local-path's.
+    file(r, "var/lib/rancher/k3s/storage/notes.txt", 1);
+    file(r, "var/lib/rancher/k3s/storage/lost+found/x", 1);
+
+    let breakdown = source_with_100000_used(r).breakdown().unwrap();
+
+    assert_eq!(
+        breakdown.volume_folders,
+        vec![
+            VolumeFolder {
+                namespace: "agents".into(),
+                claim: "workspace-agent-personal".into(),
+                used_bytes: 3 * BLOCK as u64,
+            },
+            VolumeFolder {
+                namespace: "padel-booker".into(),
+                claim: "booker-data".into(),
+                used_bytes: BLOCK as u64,
+            },
+        ]
+    );
+    // Every folder still counts towards what fills /.
+    assert_eq!(breakdown.volumes_bytes, 6 * BLOCK as u64);
+}
+
+#[test]
+fn without_a_local_path_folder_there_are_no_volume_folders() {
+    let root = tempfile::tempdir().unwrap();
+
+    let breakdown = source_with_100000_used(root.path()).breakdown().unwrap();
+
+    assert!(breakdown.volume_folders.is_empty());
 }
 
 #[test]
@@ -301,6 +352,7 @@ fn missing_folders_measure_zero_and_everything_used_is_other() {
             volumes_bytes: 0,
             logs_bytes: 0,
             other_bytes: 100_000,
+            volume_folders: Vec::new(),
         }
     );
 }

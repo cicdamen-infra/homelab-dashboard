@@ -27,6 +27,15 @@ pub fn app_subject(app: &str) -> String {
     format!("app/{app}")
 }
 
+/// The key of the Volume folders' snapshot: the [`crate::sources::VolumeFolder`]s the last fresh slow measurement
+/// found, each with its used space.
+pub const VOLUME_FOLDERS_SNAPSHOT: &str = "volume_folders";
+
+/// The subject under which a Volume's Series are stored, such as `volume/padel-booker/booker-data`.
+pub fn volume_subject(namespace: &str, claim: &str) -> String {
+    format!("volume/{namespace}/{claim}")
+}
+
 /// The name of the SMART source, under which its status is recorded and its self-assessment kept. Its Series are the
 /// Machine's.
 pub const SMART: &str = "smart";

@@ -2,6 +2,7 @@
 
 pub mod clock;
 pub mod level;
+mod login;
 pub mod series;
 pub mod sources;
 pub mod store;
@@ -14,6 +15,7 @@ use std::time::Duration;
 use axum::Router;
 use clock::Clock;
 use jiff::{SignedDuration, Timestamp};
+pub use login::Login;
 use series::Section;
 use sources::{
     DriveHealth, KubernetesReading, MachineReading, RootBreakdown, SourceError, Sources,
@@ -21,7 +23,7 @@ use sources::{
 };
 use store::{
     APPS_SNAPSHOT, KUBERNETES, MACHINE, SMART, SMART_POSITIONS_FROM, Store, StoreError,
-    app_subject, section_source,
+    VOLUME_FOLDERS_SNAPSHOT, app_subject, section_source, volume_subject,
 };
 use vms::{LIBVIRT, VMS_SNAPSHOT, VmListing, vm_subject};
 
@@ -40,6 +42,8 @@ const SLOW_STALE_AFTER: SignedDuration = SignedDuration::from_secs(3 * SLOW_EVER
 #[derive(Clone)]
 pub struct Dashboard {
     shared: Arc<Shared>,
+    /// The username and password the web server asks for, if any.
+    login: Option<Arc<Login>>,
 }
 
 /// What the collector and the web server share.
@@ -73,6 +77,15 @@ impl Dashboard {
                 last_round: Mutex::new(None),
                 latest_breakdown: Mutex::new(None),
             }),
+            login: None,
+        }
+    }
+
+    /// The dashboard with its pages and JSON API behind `login` (the health endpoint stays open).
+    pub fn with_login(self, login: Login) -> Self {
+        Self {
+            login: Some(Arc::new(login)),
+            ..self
         }
     }
 
@@ -219,7 +232,11 @@ impl Dashboard {
     }
 
     pub fn router(&self) -> Router {
-        web::router(self.shared.clone())
+        let router = web::router(self.shared.clone());
+        match &self.login {
+            Some(login) => login::guard(router, login.clone()),
+            None => router,
+        }
     }
 }
 
@@ -293,6 +310,16 @@ impl Shared {
             }) => {
                 readings.extend(series::breakdown_series(&breakdown));
                 statuses.push((status(Section::StorageBreakdown), None));
+                // Each Volume's used space is its own subject's, whether or not the rest of the Machine answered.
+                for folder in &breakdown.volume_folders {
+                    self.store.record(
+                        &volume_subject(&folder.namespace, &folder.claim),
+                        at,
+                        &series::volume_series(folder),
+                    )?;
+                }
+                self.store
+                    .put_snapshot(VOLUME_FOLDERS_SNAPSHOT, at, &breakdown.volume_folders)?;
             }
             Some(Measurement { result: Err(e), .. }) => {
                 statuses.push((status(Section::StorageBreakdown), Some(e.0)));
