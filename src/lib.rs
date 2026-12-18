@@ -32,7 +32,10 @@ pub const COLLECT_EVERY: Duration = Duration::from_secs(10);
 
 /// How often the slow measurements run: those that walk large folders, such as what fills `/`. They run in a task
 /// of their own, so however long one takes, collector rounds go on every [`COLLECT_EVERY`].
-pub const SLOW_EVERY: Duration = Duration::from_secs(10 * 60);
+///
+/// Hourly, as each walk fills the kernel's cache of the files it visits (dentries and inodes), which is charged to
+/// the Pod's memory: walked every 10 minutes, that cache outgrew a 128 MiB limit and got the Pod OOM-killed.
+pub const SLOW_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// How old the last slow measurement may get before rounds stop showing it and say why: three missed runs.
 const SLOW_STALE_AFTER: SignedDuration = SignedDuration::from_secs(3 * SLOW_EVERY.as_secs() as i64);

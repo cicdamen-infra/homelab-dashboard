@@ -206,13 +206,9 @@ impl Store {
     /// The subject's most recent round: every value taken at the latest time anything was recorded for it.
     pub fn latest_round(&self, subject: &str) -> Result<Option<Round>, StoreError> {
         let db = self.db.lock().unwrap();
-        let at_ms: Option<i64> = db.query_row(
-            "SELECT max(at_ms) FROM (
-                 SELECT max(at_ms) AS at_ms FROM readings WHERE subject = ?1
-                 UNION ALL SELECT max(at_ms) FROM minutes WHERE subject = ?1)",
-            params![subject],
-            |row| row.get(0),
-        )?;
+        let at_ms: Option<i64> = db
+            .prepare_cached(LATEST_AT)?
+            .query_row(params![subject], |row| row.get(0))?;
         let Some(at_ms) = at_ms else {
             return Ok(None);
         };
@@ -459,4 +455,50 @@ fn series_info(row: &rusqlite::Row) -> rusqlite::Result<SeriesInfo> {
 
 fn timestamp(ms: i64) -> Timestamp {
     Timestamp::from_millisecond(ms).expect("stored timestamp")
+}
+
+/// The latest time anything was recorded for subject `?1`. Asked per Series (from the `series` table, where every
+/// recorded Series is described), so each lookup is one seek to the end of its `(subject, metric, at_ms)` index.
+/// `max(at_ms) ... WHERE subject = ?1` alone can't seek, as `metric` sits between the two in the index: it read
+/// every reading and 1-minute point the subject has, which made every page slower as history grew.
+const LATEST_AT: &str = "SELECT max(at_ms) FROM (
+     SELECT (SELECT max(at_ms) FROM readings WHERE readings.subject = series.subject
+                                              AND readings.metric = series.metric) AS at_ms
+     FROM series WHERE series.subject = ?1
+     UNION ALL
+     SELECT (SELECT max(at_ms) FROM minutes WHERE minutes.subject = series.subject
+                                             AND minutes.metric = series.metric)
+     FROM series WHERE series.subject = ?1)";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every table [`LATEST_AT`] reads is searched by both subject and metric, never by subject alone, so its cost
+    /// doesn't grow with the history kept.
+    #[test]
+    fn the_latest_time_seeks_each_series_instead_of_reading_its_history() {
+        let store = Store::in_memory().unwrap();
+        let db = store.db.lock().unwrap();
+        let plan: Vec<String> = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {LATEST_AT}"))
+            .unwrap()
+            .query_map(params!["machine"], |row| row.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for table in ["readings", "minutes"] {
+            let searches: Vec<&String> = plan
+                .iter()
+                .filter(|step| step.contains(&format!(" {table} ")))
+                .collect();
+            assert!(!searches.is_empty(), "{table} not in plan: {plan:#?}");
+            for step in searches {
+                assert!(
+                    step.starts_with("SEARCH") && step.contains("metric=?"),
+                    "{table} not sought by subject and metric: {plan:#?}"
+                );
+            }
+        }
+    }
 }

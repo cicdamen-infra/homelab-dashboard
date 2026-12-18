@@ -35,6 +35,16 @@ pub(crate) fn router(shared: Arc<Shared>) -> Router {
         .with_state(shared)
 }
 
+/// Runs `work`, which reads the store, on a blocking thread. The store's queries are synchronous and wait on one lock,
+/// so on the async workers a slow one would hold up every other request, `/health` included, until probes fail. A
+/// panic in `work` is re-raised here, as if it had run in place.
+async fn off_runtime<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(value) => value,
+        Err(error) => std::panic::resume_unwind(error.into_panic()),
+    }
+}
+
 /// The time range and resolution asked of [`series`].
 #[derive(Deserialize)]
 struct Range {
@@ -76,6 +86,10 @@ async fn series(
     Path((subject, metric)): Path<(String, String)>,
     Query(range): Query<Range>,
 ) -> Response {
+    off_runtime(move || series_response(&shared, &subject, &metric, range)).await
+}
+
+fn series_response(shared: &Shared, subject: &str, metric: &str, range: Range) -> Response {
     let now = shared.clock.now();
     let to = range.to.unwrap_or(now);
     let from = range.from.unwrap_or_else(|| to - RAW_FOR);
@@ -86,13 +100,13 @@ async fn series(
         )
             .into_response();
     }
-    let Some(info) = shared.store.series_info(&subject, &metric).unwrap() else {
+    let Some(info) = shared.store.series_info(subject, metric).unwrap() else {
         return (StatusCode::NOT_FOUND, "no such series").into_response();
     };
     let step = range.step.map(|s| SignedDuration::from_secs(s.into()));
     let points = shared
         .store
-        .points(&subject, &metric, from, to, step)
+        .points(subject, metric, from, to, step)
         .unwrap();
     Json(SeriesResponse {
         subject: info.subject,
@@ -122,9 +136,13 @@ async fn health(State(shared): State<Arc<Shared>>) -> (StatusCode, &'static str)
 const NO_VALUE: &str = "–";
 
 async fn overview(State(shared): State<Arc<Shared>>) -> Html<String> {
-    let machine = machine_card(&shared);
-    let apps = apps_section(&shared);
-    let vms = vms(&shared);
+    off_runtime(move || overview_page(&shared)).await
+}
+
+fn overview_page(shared: &Shared) -> Html<String> {
+    let machine = machine_card(shared);
+    let apps = apps_section(shared);
+    let vms = vms(shared);
     Html(page(
         "Homelab",
         &format!(
@@ -602,15 +620,19 @@ fn app_path(name: &str) -> String {
 
 /// `GET /apps/{name}`: one App's detail page, with its Pods. 404 for an App the last reading doesn't have.
 async fn app_page(State(shared): State<Arc<Shared>>, Path(name): Path<String>) -> Response {
-    let Some((at, reading)) = apps_snapshot(&shared) else {
+    off_runtime(move || app_page_response(&shared, &name)).await
+}
+
+fn app_page_response(shared: &Shared, name: &str) -> Response {
+    let Some((at, reading)) = apps_snapshot(shared) else {
         return (StatusCode::NOT_FOUND, "no such App").into_response();
     };
     let Some(app) = reading.apps.iter().find(|a| a.name == name) else {
         return (StatusCode::NOT_FOUND, "no such App").into_response();
     };
-    let current = match apps_header(&shared, Some(at)) {
+    let current = match apps_header(shared, Some(at)) {
         Ok(header) => {
-            let volumes = volumes_section(&app.volumes, &VolumeUsage::latest(&shared));
+            let volumes = volumes_section(&app.volumes, &VolumeUsage::latest(shared));
             format!(
                 "{}{header}<section class=\"pods\"><h2>Pods</h2>{}</section>{volumes}",
                 app_status(app),
@@ -619,9 +641,9 @@ async fn app_page(State(shared): State<Arc<Shared>>, Path(name): Path<String>) -
         }
         Err(unavailable) => unavailable,
     };
-    let mut charts = week_charts(&shared, &app_subject(&app.name));
+    let mut charts = week_charts(shared, &app_subject(&app.name));
     // For the Volumes the App had when last read: history stays history.
-    charts.push_str(&volume_week_charts(&shared, &app.volumes));
+    charts.push_str(&volume_week_charts(shared, &app.volumes));
     let title = escape(&app.name);
     Html(page(
         &format!("{title} · Homelab"),
