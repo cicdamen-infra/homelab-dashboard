@@ -81,11 +81,12 @@ async fn overview_shows_when_the_machine_was_last_read() {
 }
 
 #[tokio::test]
-async fn overview_refreshes_itself_every_minute() {
+async fn overview_refreshes_itself_in_place_every_round_and_reloads_every_minute_without_scripts() {
     let h = harness();
     let (_, page) = get(&h.app, "/").await;
+    assert!(page.contains("const REFRESH_MS = 10000;"), "{page}");
     assert!(
-        page.contains(r#"<meta http-equiv="refresh" content="60">"#),
+        page.contains(r#"<noscript><meta http-equiv="refresh" content="60"></noscript>"#),
         "{page}"
     );
 }

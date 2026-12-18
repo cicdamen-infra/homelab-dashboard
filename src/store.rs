@@ -127,7 +127,10 @@ impl Store {
                  at_ms   INTEGER NOT NULL,
                  value   REAL NOT NULL
              );
-             CREATE INDEX IF NOT EXISTS readings_series ON readings (subject, metric, at_ms);
+             -- With the value, so a chart's points are read from the index alone: a Series' rows in the table lie
+             -- among every other Series', and fetching each from there made a 24-hour chart take ~50 ms.
+             DROP INDEX IF EXISTS readings_series;
+             CREATE INDEX IF NOT EXISTS readings_series_values ON readings (subject, metric, at_ms, value);
              CREATE INDEX IF NOT EXISTS readings_at ON readings (at_ms);
              -- 1-minute averages of older readings, kept for MINUTES_FOR. at_ms is the start of the minute,
              -- count how many readings the average covers, so that readings arriving for a minute already averaged

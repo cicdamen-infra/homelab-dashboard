@@ -1,4 +1,4 @@
-//! Pages rendered on the server, and the read-only JSON API their charts get data from.
+//! Pages rendered on the server with their charts' data in them, and the read-only JSON API serving the same data.
 
 use std::sync::Arc;
 
@@ -17,7 +17,7 @@ use crate::series::{
 };
 use crate::sources::{KubernetesReading, SelfAssessment, VmState, Volume, VolumeFolder};
 use crate::store::{
-    APPS_SNAPSHOT, KUBERNETES, MACHINE, MINUTES_FOR, RAW_FOR, Round, SMART, SeriesInfo,
+    APPS_SNAPSHOT, KUBERNETES, MACHINE, MINUTES_FOR, Points, RAW_FOR, Round, SMART, SeriesInfo,
     VOLUME_FOLDERS_SNAPSHOT, app_subject, section_source, volume_subject,
 };
 use crate::vms::{LIBVIRT, VMS_SNAPSHOT, VmListing, vm_subject};
@@ -154,20 +154,26 @@ fn overview_page(shared: &Shared) -> Html<String> {
     ))
 }
 
-/// How often a page reloads itself. Longer than a collector round: each reload blanks every chart until its data
-/// is fetched again, which flickers if done every round.
-const PAGE_REFRESH_SECS: u64 = 60;
+/// How often a page fetches itself again and swaps in what changed, in step with the collector. Charts keep their
+/// uPlot and only get new data, so nothing blanks.
+const PAGE_REFRESH_SECS: u64 = crate::COLLECT_EVERY.as_secs();
 
-/// A whole page titled `title` (already escaped), reloading itself every [`PAGE_REFRESH_SECS`], with `body` and
-/// then uPlot and `script` to draw its charts.
+/// How often a page reloads itself whole when scripts don't run: rarely, as a reload blanks it.
+const NO_SCRIPT_REFRESH_SECS: u64 = 60;
+
+/// A whole page titled `title` (already escaped), with `body` and then uPlot and `script` to draw its charts. It
+/// refreshes itself in place every [`PAGE_REFRESH_SECS`] (see [`REFRESH_JS`]), or reloads every
+/// [`NO_SCRIPT_REFRESH_SECS`] without scripts.
 fn page(title: &str, body: &str, script: &str) -> String {
-    let refresh = PAGE_REFRESH_SECS;
+    let refresh = PAGE_REFRESH_SECS * 1000;
+    let no_script_refresh = NO_SCRIPT_REFRESH_SECS;
     format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <meta http-equiv=\"refresh\" content=\"{refresh}\"><title>{title}</title>\
+         <noscript><meta http-equiv=\"refresh\" content=\"{no_script_refresh}\"></noscript><title>{title}</title>\
          <link rel=\"stylesheet\" href=\"/static/uplot.css\"><style>{STYLE}</style></head><body>\
-         {body}<script src=\"/static/uplot.js\"></script><script>{script}</script></body></html>"
+         {body}<script src=\"/static/uplot.js\"></script><script>{script}</script>\
+         <script>const REFRESH_MS = {refresh};{REFRESH_JS}</script></body></html>"
     )
 }
 
@@ -192,25 +198,106 @@ const STYLE: &str = "\
     th,td{text-align:left;padding:.3rem .5rem;border-bottom:1px solid #e5e7eb;white-space:nowrap}\
     tr.level-red th,tr.level-red td{color:#b91c1c}";
 
-/// Draws every `.sparkline .chart` and `.week-chart .chart` on the page from the series its `data-src` points at,
-/// over the window between its `data-from` and `data-to`. Sparklines are bare; week charts get axes. Percent series
-/// use a fixed 0–100 scale so a quiet CPU looks quiet.
+/// Draws every `.sparkline .chart` and `.week-chart .chart` in the document from the points in its `data-points`
+/// (`{"t": [Unix seconds, ...], "v": [value, ...]}`), over the window between its `data-from` and `data-to`.
+/// Sparklines are bare; week charts get axes. Percent series (`data-unit`) use a fixed 0–100 scale so a quiet CPU
+/// looks quiet.
+///
+/// `drawCharts` is called again after each in-place refresh: a chart already drawn (the same Series, by its
+/// `data-src` up to the query, and the same kind) moves its uPlot into the new element and only gets new data.
 const SPARKLINES_JS: &str = r##"
-for (const chart of document.querySelectorAll(".sparkline .chart, .week-chart .chart")) {
-  const from = Date.parse(chart.dataset.from), to = Date.parse(chart.dataset.to);
-  const week = chart.closest(".week-chart") !== null, height = week ? 160 : 48;
-  fetch(chart.dataset.src).then(r => r.json()).then(s => {
-    new uPlot({
-      width: chart.clientWidth || 240, height, ms: 1,
+let plots = new Map();
+function drawCharts() {
+  const next = new Map();
+  for (const chart of document.querySelectorAll(".sparkline .chart, .week-chart .chart")) {
+    const week = chart.closest(".week-chart") !== null, height = week ? 160 : 48;
+    const key = (week ? "week " : "spark ") + chart.dataset.src.split("?")[0];
+    const win = {from: Date.parse(chart.dataset.from) / 1000, to: Date.parse(chart.dataset.to) / 1000};
+    const p = JSON.parse(chart.dataset.points), data = [p.t, p.v];
+    const old = plots.get(key);
+    if (old && !next.has(key)) {
+      Object.assign(old.win, win);
+      chart.append(old.u.root);
+      old.u.setData(data);
+      next.set(key, old);
+      continue;
+    }
+    const u = new uPlot({
+      width: chart.clientWidth || 240, height,
       legend: {show: false}, cursor: {show: week},
       axes: [{show: week}, {show: week}],
-      scales: {x: {time: true, range: () => [from, to]},
-               y: s.unit === "percent" ? {range: () => [0, 100]} : {}},
+      scales: {x: {time: true, range: () => [win.from, win.to]},
+               y: chart.dataset.unit === "percent" ? {range: () => [0, 100]} : {}},
       series: [{}, {stroke: "#2563eb", width: 1.5, fill: "rgba(37,99,235,0.12)", points: {show: false}}],
-    }, [s.t, s.v], chart);
-  }).catch(() => chart.classList.add("failed"));
+    }, data, chart);
+    if (!next.has(key)) next.set(key, {u, win});
+  }
+  for (const [key, old] of plots) if (next.get(key) !== old) old.u.destroy();
+  plots = next;
 }
+drawCharts();
 "##;
+
+/// Every `REFRESH_MS`, fetches the page again and swaps in its body, then redraws the charts in place with
+/// `drawCharts`. Body and charts change in one task, so the browser never paints the page between them. A failed
+/// fetch keeps what is shown and tries again next time.
+const REFRESH_JS: &str = r##"
+setInterval(async () => {
+  try {
+    const r = await fetch(location.href, {cache: "no-store"});
+    if (!r.ok) return;
+    const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+    for (const s of doc.body.querySelectorAll("script")) s.remove();
+    const scrolled = window.scrollY;
+    document.body.replaceChildren(...doc.body.childNodes);
+    drawCharts();
+    window.scrollTo(0, scrolled);
+  } catch (e) {}
+}, REFRESH_MS);
+"##;
+
+/// A chart's points, as its `data-points`: `{"t": [...], "v": [...]}`, times in Unix seconds and values to 4
+/// significant digits, which is all a chart a few hundred pixels wide can show and keeps the page small.
+fn points_json(points: &Points) -> String {
+    let mut out = String::from("{\"t\":[");
+    for (i, t) in points.times_ms.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&(t.div_euclid(1000)).to_string());
+    }
+    out.push_str("],\"v\":[");
+    for (i, v) in points.values.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&significant(*v, 4));
+    }
+    out.push_str("]}");
+    out
+}
+
+/// `v` rounded to `digits` significant digits, without trailing zeros; `null` when it is not a number JSON can hold.
+fn significant(v: f64, digits: i32) -> String {
+    if !v.is_finite() {
+        return "null".to_string();
+    }
+    if v == 0.0 {
+        return "0".to_string();
+    }
+    let decimals = digits - 1 - v.abs().log10().floor() as i32;
+    if decimals <= 0 {
+        let scale = 10f64.powi(-decimals);
+        return format!("{}", (v / scale).round() * scale);
+    }
+    let text = format!("{v:.*}", decimals as usize);
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" {
+        "0".to_string()
+    } else {
+        text.to_string()
+    }
+}
 
 /// The 24-hour window sparklines are drawn over, ending now. Whole seconds: Safari's Date.parse rejects more than
 /// 3 fractional digits.
@@ -241,28 +328,77 @@ fn series_src(
     )
 }
 
-/// A 7-day chart of the series `metric` of `subject`, captioned `caption`, ending now. It gets its data from the
-/// JSON API, one point per [`WEEK_STEP_SECONDS`], so a week is about a thousand points.
+/// A 7-day chart of the series `metric` of `subject`, captioned `caption`, ending now, one point per
+/// [`WEEK_STEP_SECONDS`], so a week is about a thousand points.
 fn week_chart(shared: &Shared, subject: &str, metric: &str, caption: &str) -> String {
-    let (from, to) = chart_window(shared, MINUTES_FOR);
-    let src = series_src(subject, metric, (from, to), WEEK_STEP_SECONDS);
+    let unit = shared
+        .store
+        .series_info(subject, metric)
+        .unwrap()
+        .map(|info| info.unit);
     format!(
-        "<figure class=\"week-chart\"><figcaption>{}</figcaption>\
-         <div class=\"chart\" data-src=\"{}\" data-from=\"{from}\" data-to=\"{to}\"></div></figure>",
+        "<figure class=\"week-chart\"><figcaption>{}</figcaption>{}</figure>",
         escape(caption),
-        escape(&src),
+        chart(
+            shared,
+            subject,
+            metric,
+            unit,
+            chart_window(shared, MINUTES_FOR),
+            WEEK_STEP_SECONDS
+        ),
     )
+}
+
+/// The element a chart of `metric` of `subject` is drawn in, over `from`..`to` in points `step` seconds apart, with
+/// those points in it. Its `data-src` says where the same points are in the JSON API, and names the Series.
+fn chart(
+    shared: &Shared,
+    subject: &str,
+    metric: &str,
+    unit: Option<Unit>,
+    (from, to): (Timestamp, Timestamp),
+    step: u32,
+) -> String {
+    let src = series_src(subject, metric, (from, to), step);
+    let points = shared
+        .store
+        .points(
+            subject,
+            metric,
+            from,
+            to,
+            Some(SignedDuration::from_secs(step.into())),
+        )
+        .unwrap();
+    let unit = unit.map_or(String::new(), |unit| {
+        format!(" data-unit=\"{}\"", unit_key(unit))
+    });
+    format!(
+        "<div class=\"chart\" data-src=\"{}\" data-from=\"{from}\" data-to=\"{to}\"{unit} data-points=\"{}\"></div>",
+        escape(&src),
+        escape(&points_json(&points)),
+    )
+}
+
+/// How `unit` is named in the JSON API.
+fn unit_key(unit: Unit) -> String {
+    serde_json::to_value(unit)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default()
 }
 
 /// One labelled sparkline of a series of `subject`, with its value from the latest round, or "unavailable" when
 /// `source_error` says the Series' own Source failed. Its chart gets its data from the JSON API, one 1-minute point
 /// per minute.
 fn sparkline(
+    shared: &Shared,
     subject: &str,
     series: &SeriesInfo,
     latest: Option<&Round>,
     source_error: Option<&str>,
-    (from, to): (Timestamp, Timestamp),
+    window: (Timestamp, Timestamp),
 ) -> String {
     let value = latest
         .filter(|_| source_error.is_none())
@@ -276,16 +412,21 @@ fn sparkline(
         (None, Some(_)) => "unavailable".to_string(),
         (None, None) => NO_VALUE.to_string(),
     };
-    let src = series_src(subject, &series.metric, (from, to), 60);
     format!(
         "<figure class=\"sparkline\"><figcaption><span class=\"label\">{}</span>\
-         <span class=\"value {}\" data-level=\"{}\">{}</span></figcaption>\
-         <div class=\"chart\" data-src=\"{}\" data-from=\"{from}\" data-to=\"{to}\"></div></figure>",
+         <span class=\"value {}\" data-level=\"{}\">{}</span></figcaption>{}</figure>",
         escape(&series.label),
         level.css_class(),
         level.key(),
         escape(&shown),
-        escape(&src),
+        chart(
+            shared,
+            subject,
+            &series.metric,
+            Some(series.unit),
+            window,
+            SPARKLINE_STEP_SECONDS
+        ),
     )
 }
 
@@ -339,6 +480,7 @@ fn sections(
             let source_error = series_own_source(&series.metric)
                 .and_then(|source| shared.store.source_error(source).unwrap());
             out.push_str(&sparkline(
+                shared,
                 subject,
                 series,
                 latest,
@@ -445,7 +587,14 @@ fn apps_section(shared: &Shared) -> String {
             count(app.pods.len(), "Pod"),
         ));
         for series in shared.store.series_of(&subject).unwrap() {
-            out.push_str(&sparkline(&subject, &series, latest.as_ref(), None, window));
+            out.push_str(&sparkline(
+                shared,
+                &subject,
+                &series,
+                latest.as_ref(),
+                None,
+                window,
+            ));
         }
         out.push_str("</div>");
         out.push_str(&volume_total(&app.volumes, &usage));
@@ -706,6 +855,9 @@ fn app_status(app: &crate::sources::App) -> String {
     )
 }
 
+/// How far apart the points of a sparkline are: 5 minutes, so 24 hours is 288 points, about one per pixel.
+const SPARKLINE_STEP_SECONDS: u32 = 300;
+
 /// How far apart the points of a 7-day chart are: 10 minutes.
 const WEEK_STEP_SECONDS: u32 = 600;
 
@@ -810,7 +962,14 @@ fn vms(shared: &Shared) -> String {
             let latest = shared.store.latest_round(&subject).unwrap();
             out.push_str("<div class=\"sparklines\">");
             for series in shared.store.series_of(&subject).unwrap() {
-                out.push_str(&sparkline(&subject, &series, latest.as_ref(), None, window));
+                out.push_str(&sparkline(
+                    shared,
+                    &subject,
+                    &series,
+                    latest.as_ref(),
+                    None,
+                    window,
+                ));
             }
             out.push_str("</div>");
         }
@@ -881,4 +1040,21 @@ fn escape(text: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::significant;
+
+    #[test]
+    fn values_are_rounded_to_significant_digits() {
+        assert_eq!(significant(12.345678, 4), "12.35");
+        assert_eq!(significant(0.000123456, 4), "0.0001235");
+        assert_eq!(significant(2.5, 4), "2.5");
+        assert_eq!(significant(100.0, 4), "100");
+        assert_eq!(significant(12_345_678_901.0, 4), "12350000000");
+        assert_eq!(significant(-0.00001, 1), "-0.00001");
+        assert_eq!(significant(0.0, 4), "0");
+        assert_eq!(significant(f64::NAN, 4), "null");
+    }
 }
