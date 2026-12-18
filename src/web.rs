@@ -154,10 +154,14 @@ fn overview_page(shared: &Shared) -> Html<String> {
     ))
 }
 
-/// A whole page titled `title` (already escaped), refreshing itself every collector round, with `body` and then
-/// uPlot and `script` to draw its charts.
+/// How often a page reloads itself. Longer than a collector round: each reload blanks every chart until its data
+/// is fetched again, which flickers if done every round.
+const PAGE_REFRESH_SECS: u64 = 60;
+
+/// A whole page titled `title` (already escaped), reloading itself every [`PAGE_REFRESH_SECS`], with `body` and
+/// then uPlot and `script` to draw its charts.
 fn page(title: &str, body: &str, script: &str) -> String {
-    let refresh = COLLECT_EVERY.as_secs();
+    let refresh = PAGE_REFRESH_SECS;
     format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
@@ -839,7 +843,7 @@ const UPLOT_JS: &str = include_str!("../static/vendor/uplot/uPlot.iife.min.js");
 const UPLOT_CSS: &str = include_str!("../static/vendor/uplot/uPlot.min.css");
 const UPLOT_LICENCE: &str = include_str!("../static/vendor/uplot/LICENSE");
 
-/// A file built into the binary. It may be cached for an hour; the page refreshes every 10 s and need not fetch
+/// A file built into the binary. It may be cached for an hour; the page reloads every minute and need not fetch
 /// uPlot each time.
 fn static_file(content_type: &'static str, body: &'static str) -> impl IntoResponse {
     (
