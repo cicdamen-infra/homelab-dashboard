@@ -1,10 +1,28 @@
-//! Sparklines: every series on the overview is drawn over the last 24 hours, from the JSON API, with uPlot.
+//! Sparklines: every series on the overview is drawn over the last 24 hours with uPlot, from points in the page
+//! itself, the same the JSON API serves.
 
 mod support;
 
 use axum::http::StatusCode;
 use jiff::SignedDuration;
 use support::*;
+
+/// The points in the page of the chart whose data URL is `src`, unescaped.
+fn inline_points(page: &str, src: &str) -> serde_json::Value {
+    let escaped = src.replace('&', "&amp;");
+    let chart = page
+        .split(&format!("data-src=\"{escaped}\""))
+        .nth(1)
+        .unwrap_or_else(|| panic!("no chart for {src}"));
+    let points = chart
+        .split("data-points=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    serde_json::from_str(&points.replace("&quot;", "\"").replace("&amp;", "&")).unwrap()
+}
 
 /// The data URL of every sparkline on a page, in page order.
 fn sparkline_sources(page: &str) -> Vec<String> {
@@ -18,13 +36,13 @@ fn sparkline_sources(page: &str) -> Vec<String> {
 async fn machine_cpu_and_memory_have_sparklines_of_the_last_24_hours() {
     let h = harness();
     h.app.collect_once().await;
-    h.clock.advance(SignedDuration::from_mins(1));
+    h.clock.advance(SignedDuration::from_mins(5));
     h.app.collect_once().await;
 
     let (_, page) = get(&h.app, "/").await;
     let sources = sparkline_sources(&page);
 
-    let window = "from=2026-12-11T18:01:00Z&to=2026-12-12T18:01:00Z";
+    let window = "from=2026-12-11T18:05:00Z&to=2026-12-12T18:05:00Z";
     for metric in ["cpu_percent", "memory_used_bytes"] {
         let source = sources
             .iter()
@@ -35,6 +53,23 @@ async fn machine_cpu_and_memory_have_sparklines_of_the_last_24_hours() {
         let (status, series) = get_json(&h.app, source).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(series["v"].as_array().unwrap().len(), 2, "{series}");
+
+        // The page carries the same points, times in seconds, so the chart draws without asking.
+        let inline = inline_points(&page, source);
+        let seconds: Vec<i64> = series["t"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t.as_i64().unwrap() / 1000)
+            .collect();
+        let inline_t: Vec<i64> = inline["t"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t.as_i64().unwrap())
+            .collect();
+        assert_eq!(inline_t, seconds, "{inline}");
+        assert_eq!(inline["v"].as_array().unwrap().len(), 2, "{inline}");
     }
 }
 
