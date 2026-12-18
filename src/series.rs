@@ -262,7 +262,7 @@ impl Section {
                 Some("Estimate of the CPU package from its own RAPL counters, not wall power.")
             }
             Section::StorageBreakdown => Some(
-                "Measured about every 10 minutes by walking the folders, so it can lag behind the filesystem figures.",
+                "Measured about every hour by walking the folders, so it can lag behind the filesystem figures.",
             ),
             _ => None,
         }

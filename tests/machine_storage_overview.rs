@@ -129,7 +129,7 @@ async fn what_fills_root_shows_once_measured() {
     let (_, page) = get(&h.app, "/").await;
 
     let fills = section(&page, "What fills /").unwrap_or_else(|| panic!("{page}"));
-    assert!(fills.contains("every 10 minutes"), "{fills}");
+    assert!(fills.contains("every hour"), "{fills}");
     let expected = [
         ("Container images", "19.0 GiB", "root_images_bytes"),
         ("Volumes", "2.0 GiB", "root_volumes_bytes"),
@@ -193,7 +193,8 @@ async fn a_measurement_too_old_to_trust_shows_unavailable_instead() {
     let h = harness();
     h.app.run_slow_measurements_once().await;
     h.app.collect_once().await;
-    h.clock.advance(SignedDuration::from_mins(31));
+    h.clock
+        .advance(SignedDuration::from_hours(3) + SignedDuration::from_mins(1));
     h.app.collect_once().await;
     let (_, page) = get(&h.app, "/").await;
 
