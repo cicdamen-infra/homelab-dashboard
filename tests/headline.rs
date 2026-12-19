@@ -282,3 +282,30 @@ async fn what_fills_root_is_one_bar_of_its_parts_and_the_free_space() {
     );
     assert_eq!(parts.matches("<div class=\"part").count(), 5, "{parts}");
 }
+
+#[tokio::test]
+async fn no_style_sizes_a_figure_by_its_kind() {
+    // A figure is `sparkline meter` or `sparkline tile`; a rule on `.meter` or `.tile` alone would squash every such
+    // figure (the bar inside a meter is `.meter-bar`).
+    let h = harness();
+    let page = overview(&h).await;
+    let style = page
+        .split("<style>")
+        .last()
+        .unwrap()
+        .split("</style>")
+        .next()
+        .unwrap();
+    for kind in ["meter", "tile"] {
+        for rule in [
+            format!(".{kind}{{"),
+            format!(".{kind} "),
+            format!(".{kind}["),
+        ] {
+            let bare = style
+                .match_indices(&rule)
+                .any(|(at, _)| !style[..at].ends_with(".sparkline"));
+            assert!(!bare, "a rule on {rule:?} alone: {style}");
+        }
+    }
+}

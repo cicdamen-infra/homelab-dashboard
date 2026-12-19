@@ -194,7 +194,7 @@ const STYLE: &str = "\
     .headline-cell .label{font-size:.78rem;color:var(--muted)}\
     .headline-cell .value{font-size:1.6rem;font-weight:600;line-height:1.2}\
     .headline-cell .sub{font-size:.75rem;color:var(--muted)}\
-    .headline-cell .meter{height:5px;margin-top:.35rem}\
+    .headline-cell .meter-bar{height:5px;margin-top:.35rem}\
     .headline-cell[data-level=amber]{border-color:var(--amber-fill);background:var(--amber-track)}\
     .headline-cell[data-level=red]{border-color:var(--red-fill);background:var(--red-track)}\
     .headline-cell[data-level=unavailable] .value{color:var(--muted)}\
@@ -202,7 +202,7 @@ const STYLE: &str = "\
     .mark.amber{color:var(--amber)}.mark.red{color:var(--red)}\
     .group h3{font-size:1rem;margin:1.25rem 0 .6rem;border-bottom:1px solid var(--line)}\
     .group .note{font-size:.8rem;color:var(--muted);margin:0 0 .5rem}\
-    .sparklines{display:grid;grid-template-columns:repeat(auto-fill,minmax(13rem,1fr));gap:.9rem 1.25rem;margin:0}\
+    .sparklines{display:grid;grid-template-columns:repeat(auto-fill,minmax(10rem,1fr));gap:1rem 1.25rem;margin:0}\
     .sparkline{margin:0;min-width:0}\
     .sparkline figcaption{display:flex;justify-content:space-between;gap:.5rem;font-size:.85rem;margin-bottom:.3rem}\
     .sparkline .label{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\
@@ -210,11 +210,11 @@ const STYLE: &str = "\
     .sparkline.tile figcaption{flex-direction:column;gap:0;margin:0}\
     .sparkline.tile .value{font-size:1.3rem;line-height:1.25}\
     .sparkline .chart{height:32px;margin-top:.3rem}\
-    .meter{position:relative;height:8px;border-radius:4px;background:var(--meter-track)}\
-    .meter .fill{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--meter)}\
-    .meter .tick{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;border-radius:1px;background:var(--tick);opacity:.55}\
-    .meter[data-level=amber]{background:var(--amber-track)}.meter[data-level=amber] .fill{background:var(--amber-fill)}\
-    .meter[data-level=red]{background:var(--red-track)}.meter[data-level=red] .fill{background:var(--red-fill)}\
+    .meter-bar{position:relative;height:8px;border-radius:4px;background:var(--meter-track)}\
+    .meter-bar .fill{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--meter)}\
+    .meter-bar .tick{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;border-radius:1px;background:var(--tick);opacity:.55}\
+    .meter-bar[data-level=amber]{background:var(--amber-track)}.meter-bar[data-level=amber] .fill{background:var(--amber-fill)}\
+    .meter-bar[data-level=red]{background:var(--red-track)}.meter-bar[data-level=red] .fill{background:var(--red-fill)}\
     .pill{display:inline-block;font-size:.75rem;font-weight:600;padding:.1rem .55rem;border-radius:999px;background:var(--good-track);color:var(--good)}\
     .pill[data-level=amber]{background:var(--amber-track);color:var(--amber)}\
     .pill[data-level=red]{background:var(--red-track);color:var(--red)}\
@@ -241,7 +241,7 @@ const STYLE: &str = "\
     .pods-table,.volumes-table{overflow-x:auto}\
     th,td{text-align:left;padding:.3rem .5rem;border-bottom:1px solid var(--line);white-space:nowrap}\
     td.full{width:40%;min-width:6rem}\
-    td.full .meter{margin-bottom:.15rem}\
+    td.full .meter-bar{margin-bottom:.15rem}\
     td.full span.share{font-size:.8rem}\
     tr.level-red th,tr.level-red td{color:var(--red)}";
 
@@ -461,7 +461,8 @@ fn sparkline(
         (None, None) => NO_VALUE.to_string(),
     };
     // A share, or a value with a limit it must stay under, is a meter: how close it is to full shows at a glance.
-    // Anything else is a tile, its value set large.
+    // Anything else is a tile, its value set large. The figure's class names its kind only: the bar inside a meter is
+    // `.meter-bar`, so its styles never size the figure.
     let (kind, meter) = match meter_scale(series) {
         Some(scale) => (
             "meter",
@@ -534,7 +535,7 @@ fn meter_bar(
         None => (String::new(), 0.0),
     };
     format!(
-        "<div class=\"meter\" data-level=\"{}\"{role}><span class=\"fill\" style=\"width:{filled:.1}%\"></span>{ticks}</div>",
+        "<div class=\"meter-bar\" data-level=\"{}\"{role}><span class=\"fill\" style=\"width:{filled:.1}%\"></span>{ticks}</div>",
         level.key()
     )
 }
