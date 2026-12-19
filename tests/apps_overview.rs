@@ -188,9 +188,10 @@ async fn kubernetes_failing_makes_only_the_apps_unavailable() {
         page.contains("Apps unavailable: cannot list Pods: 403 Forbidden"),
         "{page}"
     );
-    assert!(
-        page.contains("<p>CPU 12.5%</p>"),
-        "Machine card missing: {page}"
+    assert_eq!(
+        headline_cell(&page, "CPU").map(|c| c.value),
+        Some("12.5%".into()),
+        "Machine missing: {page}"
     );
 }
 

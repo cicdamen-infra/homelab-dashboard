@@ -472,8 +472,9 @@ pub struct Sparkline {
 
 /// The sparkline labelled `label` on `page`, if there is one.
 pub fn sparkline(page: &str, label: &str) -> Option<Sparkline> {
+    // A sparkline's figure is a meter or a tile (`class="sparkline meter"`); both carry the label and value alike.
     let figure = page
-        .split("<figure class=\"sparkline\">")
+        .split("<figure class=\"sparkline")
         .skip(1)
         .map(|f| f.split("</figure>").next().unwrap())
         .find(|f| f.contains(&format!("<span class=\"label\">{label}</span>")))?;
@@ -495,6 +496,55 @@ pub fn sparkline(page: &str, label: &str) -> Option<Sparkline> {
         value,
         level: after("data-level=\"")?,
         src: after("data-src=\"")?.replace("&amp;", "&"),
+    })
+}
+
+/// One cell of the overview's Headline, found by its label.
+#[derive(Debug, PartialEq)]
+pub struct HeadlineCell {
+    /// The value it shows, as the owner reads it.
+    pub value: String,
+    /// Its colour: `normal`, `amber` or `red`, or `unavailable` when its Source failed.
+    pub level: String,
+    /// The line under the value, if any.
+    pub sub: Option<String>,
+    /// Where it links to.
+    pub href: String,
+    /// Why its Source failed, shown on hover, when it is unavailable.
+    pub reason: Option<String>,
+}
+
+/// The Headline cell labelled `label` on `page`, if there is one.
+pub fn headline_cell(page: &str, label: &str) -> Option<HeadlineCell> {
+    let headline = page
+        .split("<nav class=\"headline\"")
+        .nth(1)?
+        .split("</nav>")
+        .next()?;
+    let cell = headline
+        .split("<a class=\"headline-cell\"")
+        .skip(1)
+        .find(|c| c.contains(&format!("<span class=\"label\">{label}<")))?;
+    let attribute = |name: &str| {
+        cell.split_once('>')
+            .unwrap()
+            .0
+            .split(&format!("{name}=\""))
+            .nth(1)
+            .map(|rest| rest.split('"').next().unwrap().to_string())
+    };
+    let text_after = |marker: &str| {
+        cell.split(marker)
+            .nth(1)
+            .and_then(|rest| rest.split_once('>'))
+            .map(|(_, rest)| rest.split('<').next().unwrap().to_string())
+    };
+    Some(HeadlineCell {
+        value: text_after("<span class=\"value")?,
+        level: attribute("data-level")?,
+        sub: text_after("<span class=\"sub\""),
+        href: attribute("href")?,
+        reason: attribute("title"),
     })
 }
 

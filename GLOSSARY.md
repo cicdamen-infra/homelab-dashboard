@@ -59,8 +59,18 @@ _Avoid_: Power usage, wattage (implies a wall measurement)
 An **App**'s Argo CD sync and health state, such as Synced/Healthy or OutOfSync/Degraded.
 _Avoid_: State, health (alone)
 
+**Level**:
+How worrying a shown value is: Normal, Amber or Red. A value turns Amber or Red past a threshold fixed in code (such as a filesystem 80% full), or is Red outright for a state that is wrong (an **App** not Synced and Healthy, a **VM** not running).
+_Avoid_: Severity, alert (nothing is sent), status (that is an **App**'s)
+
+### What is shown
+
+**Headline**:
+The row at the top of the overview with the few values that say whether anything is wrong and how close the **Machine** is to its limits: CPU, memory, `/` full, CPU **Temperature**, SSD life, **Apps** healthy and **VMs** running. Each cell shows its **Level** and links to its section.
+_Avoid_: Summary, KPIs, at a glance
+
 ### History
 
 **Series**:
-The history of one numeric value of one subject (the **Machine**, an **App**, a **Pod**, a **Volume** or a **VM**), such as the **Machine**'s CPU **Usage**. Raw readings are kept for 24 hours, then averaged into 1-minute points kept for 7 days. Every Series gets a 24-hour sparkline on the overview.
+The history of one numeric value of one subject (the **Machine**, an **App**, a **Pod**, a **Volume** or a **VM**), such as the **Machine**'s CPU **Usage**. Raw readings are kept for 24 hours, then averaged into 1-minute points kept for 7 days. Every Series gets a 24-hour sparkline on the overview, inside a meter when it is a share or has a limit, otherwise inside a tile.
 _Avoid_: Metric (that is the key of a Series within its subject), time series

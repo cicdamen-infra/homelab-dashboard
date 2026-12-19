@@ -12,16 +12,13 @@ async fn overview_shows_machine_cpu_and_memory_after_a_collection_round() {
     let (status, page) = get(&h.app, "/").await;
 
     assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("37.5%"), "CPU % missing: {page}");
-    assert!(page.contains("4.0 GiB used"), "memory used missing: {page}");
-    assert!(
-        page.contains("7.0 GiB available"),
-        "memory available missing: {page}"
-    );
-    assert!(
-        page.contains("11.0 GiB total"),
-        "memory total missing: {page}"
-    );
+    let cpu =
+        headline_cell(&page, "CPU").unwrap_or_else(|| panic!("no CPU on the Headline: {page}"));
+    assert_eq!(cpu.value, "37.5%");
+    let memory = headline_cell(&page, "Memory").unwrap();
+    // 11 GiB less 7 GiB available is 4 GiB in use.
+    assert_eq!(memory.value, "36.4%");
+    assert_eq!(memory.sub.as_deref(), Some("4.0 GiB used of 11.0 GiB"));
 }
 
 #[tokio::test]
