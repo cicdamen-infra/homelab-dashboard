@@ -313,13 +313,41 @@ pub const CPU_PERCENT: &str = "cpu_percent";
 pub const MEMORY_USED_BYTES: &str = "memory_used_bytes";
 pub const MEMORY_TOTAL_BYTES: &str = "memory_total_bytes";
 
-/// How full the root filesystem is, which the overview also charts over 7 days.
+/// How much of the memory is in use, as a share of the total: of the Machine (coloured by [`Threshold::Memory`]) or of
+/// a VM. Shown as a meter, and on the overview's Headline for the Machine.
+pub const MEMORY_USED_PERCENT: &str = "memory_used_percent";
+
+/// How full the root filesystem is, which the overview also charts over 7 days and shows on its Headline.
 pub const FS_ROOT_USED_PERCENT: &str = "fs_root_used_percent";
+/// The root filesystem's size and free space, against which the overview draws what fills `/`.
+pub const FS_ROOT_TOTAL_BYTES: &str = "fs_root_total_bytes";
+pub const FS_ROOT_FREE_BYTES: &str = "fs_root_free_bytes";
+
+/// The CPU package's Temperature, on the overview's Headline.
+pub const CPU_TEMPERATURE_PACKAGE: &str = "cpu_temperature_package_celsius";
+
+/// The SSD's remaining life, on the overview's Headline.
+pub const SSD_REMAINING_LIFE: &str = "ssd_remaining_life_percent";
 
 /// Every Series in one reading of the Machine, in the order the overview shows them within their sections. A value
 /// the reading lacks (CPU on the very first read, a failed Temperature or Power Estimate) is left out.
 pub fn machine_series(reading: &MachineReading) -> Vec<SeriesReading> {
     let mut series = Vec::new();
+    // Sections show their Series in this order, so the share of memory in use comes first in its own, wherever it is
+    // pushed. It is pushed here, before `push` borrows `series`, as it has a threshold.
+    let memory = &reading.memory;
+    if memory.total_bytes > 0 {
+        series.push(
+            SeriesReading::new(
+                Section::MemoryAndSwap,
+                MEMORY_USED_PERCENT,
+                "Memory in use",
+                Unit::Percent,
+                memory.used_bytes() as f64 / memory.total_bytes as f64 * 100.0,
+            )
+            .with_threshold(Threshold::Memory),
+        );
+    }
     let mut push = |section, metric: String, label: String, unit, value| {
         series.push(SeriesReading::new(section, metric, label, unit, value));
     };
@@ -369,7 +397,6 @@ pub fn machine_series(reading: &MachineReading) -> Vec<SeriesReading> {
         );
     }
 
-    let memory = &reading.memory;
     push(
         Section::MemoryAndSwap,
         MEMORY_USED_BYTES.into(),
@@ -385,6 +412,15 @@ pub fn machine_series(reading: &MachineReading) -> Vec<SeriesReading> {
         memory.total_bytes as f64,
     );
     if let Some(swap) = usage.swap {
+        if swap.total_bytes > 0 {
+            push(
+                Section::MemoryAndSwap,
+                "swap_used_percent".into(),
+                "Swap in use".into(),
+                Unit::Percent,
+                swap.used_bytes as f64 / swap.total_bytes as f64 * 100.0,
+            );
+        }
         push(
             Section::MemoryAndSwap,
             "swap_used_bytes".into(),
@@ -455,7 +491,7 @@ pub fn machine_series(reading: &MachineReading) -> Vec<SeriesReading> {
 
     if let Ok(temperature) = &reading.temperature {
         series.push(cpu_temperature(
-            "cpu_temperature_package_celsius".into(),
+            CPU_TEMPERATURE_PACKAGE.into(),
             "CPU package",
             temperature.package_celsius,
         ));
@@ -477,6 +513,10 @@ pub fn vm_series(usage: &VmUsage) -> Vec<SeriesReading> {
     let bytes = |b: Option<u64>| b.map(|b| b as f64);
     let disk = usage.disk;
     let network = usage.network;
+    let memory_percent = match (usage.memory_used_bytes, usage.memory_total_bytes) {
+        (Some(used), Some(total)) if total > 0 => Some(used as f64 / total as f64 * 100.0),
+        _ => None,
+    };
     [
         (
             Section::Cpu,
@@ -484,6 +524,13 @@ pub fn vm_series(usage: &VmUsage) -> Vec<SeriesReading> {
             "CPU",
             Unit::Percent,
             usage.cpu_percent,
+        ),
+        (
+            Section::MemoryAndSwap,
+            MEMORY_USED_PERCENT,
+            "Memory in use",
+            Unit::Percent,
+            memory_percent,
         ),
         (
             Section::MemoryAndSwap,
@@ -627,7 +674,7 @@ pub fn drive_health_series(health: &DriveHealth) -> Vec<SeriesReading> {
         series.push(
             SeriesReading::new(
                 Section::DriveHealth,
-                "ssd_remaining_life_percent",
+                SSD_REMAINING_LIFE,
                 "Remaining life (vendor attribute, unverified)",
                 Unit::Percent,
                 percent,

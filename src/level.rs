@@ -44,14 +44,21 @@ pub enum Threshold {
     RemainingLife,
     /// A Drive Health error counter: red above 0, with no amber step.
     ErrorCounter,
+    /// How much of the Machine's memory is in use (total less available): amber at 80%, red at 90%.
+    Memory,
+    /// How full a Volume is, of its claim's capacity: amber at 80%, red at 90%. A Volume's capacity is not a Series,
+    /// so the page uses this through [`Threshold::level`] rather than a Series having it.
+    Volume,
 }
 
 impl Threshold {
-    const ALL: [Threshold; 4] = [
+    const ALL: [Threshold; 6] = [
         Threshold::CpuTemperature,
         Threshold::Filesystem,
         Threshold::RemainingLife,
         Threshold::ErrorCounter,
+        Threshold::Memory,
+        Threshold::Volume,
     ];
 
     fn bounds(self) -> Bounds {
@@ -61,6 +68,20 @@ impl Threshold {
             Threshold::RemainingLife => Bounds::falling(30.0, 10.0),
             // Counts are whole numbers, so red at 1 or more is red above 0; amber at the same bound never shows.
             Threshold::ErrorCounter => Bounds::rising(1.0, 1.0),
+            Threshold::Memory => Bounds::rising(80.0, 90.0),
+            Threshold::Volume => Bounds::rising(80.0, 90.0),
+        }
+    }
+
+    /// Where the value turns amber and where red, for marking a meter; `None` for a count, which has no scale to
+    /// mark.
+    pub fn marks(self) -> Option<(f64, f64)> {
+        match self {
+            Threshold::ErrorCounter => None,
+            _ => {
+                let bounds = self.bounds();
+                Some((bounds.amber, bounds.red))
+            }
         }
     }
 
@@ -77,6 +98,8 @@ impl Threshold {
             Threshold::Filesystem => "filesystem",
             Threshold::RemainingLife => "remaining_life",
             Threshold::ErrorCounter => "error_counter",
+            Threshold::Memory => "memory",
+            Threshold::Volume => "volume",
         }
     }
 

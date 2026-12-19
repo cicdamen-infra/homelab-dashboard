@@ -10,10 +10,11 @@ use axum::{Json, Router};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
-use crate::level::Level;
+use crate::level::{Level, Threshold};
 use crate::series::{
-    CPU_PERCENT, MEMORY_TOTAL_BYTES, MEMORY_USED_BYTES, Section, Unit, VOLUME_USED_BYTES,
-    series_own_source,
+    CPU_PERCENT, CPU_TEMPERATURE_PACKAGE, FS_ROOT_FREE_BYTES, FS_ROOT_TOTAL_BYTES,
+    FS_ROOT_USED_PERCENT, MEMORY_TOTAL_BYTES, MEMORY_USED_BYTES, SSD_REMAINING_LIFE, Section, Unit,
+    VOLUME_USED_BYTES, series_own_source,
 };
 use crate::sources::{KubernetesReading, SelfAssessment, VmState, Volume, VolumeFolder};
 use crate::store::{
@@ -140,15 +141,16 @@ async fn overview(State(shared): State<Arc<Shared>>) -> Html<String> {
 }
 
 fn overview_page(shared: &Shared) -> Html<String> {
+    let headline = headline(shared);
     let machine = machine_card(shared);
     let apps = apps_section(shared);
     let vms = vms(shared);
     Html(page(
         "Homelab",
         &format!(
-            "<h1>Homelab</h1><section><h2>Machine</h2>{machine}</section>\
-             <section class=\"apps\"><h2>Apps</h2>{apps}</section>\
-             <section class=\"vms\"><h2>VMs</h2>{vms}</section>"
+            "<h1>Homelab</h1>{headline}<section><h2>Machine</h2>{machine}</section>\
+             <section class=\"apps\" id=\"apps\"><h2>Apps</h2>{apps}</section>\
+             <section class=\"vms\" id=\"vms\"><h2>VMs</h2>{vms}</section>"
         ),
         SPARKLINES_JS,
     ))
@@ -177,26 +179,71 @@ fn page(title: &str, body: &str, script: &str) -> String {
     )
 }
 
+/// The page's styles. Every colour is a variable on `:root`, the charts' too (read by [`SPARKLINES_JS`]), so a theme
+/// is one block of variables.
 const STYLE: &str = "\
-    body{font-family:system-ui,sans-serif;margin:0 auto;padding:0 .75rem;max-width:72rem}\
-    .group h3{font-size:1rem;margin:1.25rem 0 .5rem;border-bottom:1px solid #e5e7eb}\
-    .group .note{font-size:.8rem;color:#6b7280;margin:0 0 .5rem}\
-    .sparklines{display:flex;flex-wrap:wrap;gap:1rem;margin:0}\
-    .sparkline{margin:0;flex:1 1 14rem;max-width:22rem}\
-    .sparkline figcaption{display:flex;justify-content:space-between;font-size:.85rem}\
-    .sparkline .chart{height:48px}\
+    :root{--ink:#111827;--muted:#6b7280;--line:#e5e7eb;--bg:#fff;\
+    --chart:#2563eb;--chart-fill:rgba(37,99,235,.12);--meter:#2563eb;--meter-track:#dbeafe;--tick:#374151;\
+    --amber:#b45309;--amber-fill:#f59e0b;--amber-track:#fef3c7;\
+    --red:#b91c1c;--red-fill:#dc2626;--red-track:#fee2e2;--good:#15803d;--good-track:#dcfce7;\
+    --part-1:#257de0;--part-2:#00b894;--part-3:#6a4ce2;--part-4:#64748b}\
+    body{font-family:system-ui,sans-serif;margin:0 auto;padding:0 1rem 2rem;max-width:72rem;color:var(--ink);background:var(--bg)}\
+    a{color:inherit}\
+    .headline{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.5rem;margin:.5rem 0 1rem}\
+    .headline-cell{display:flex;flex-direction:column;gap:.1rem;text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:.6rem .75rem}\
+    .headline-cell .label{font-size:.78rem;color:var(--muted)}\
+    .headline-cell .value{font-size:1.6rem;font-weight:600;line-height:1.2}\
+    .headline-cell .sub{font-size:.75rem;color:var(--muted)}\
+    .headline-cell .meter{height:5px;margin-top:.35rem}\
+    .headline-cell[data-level=amber]{border-color:var(--amber-fill);background:var(--amber-track)}\
+    .headline-cell[data-level=red]{border-color:var(--red-fill);background:var(--red-track)}\
+    .headline-cell[data-level=unavailable] .value{color:var(--muted)}\
+    .mark{font-size:.72rem;font-weight:700;margin-left:.3rem}\
+    .mark.amber{color:var(--amber)}.mark.red{color:var(--red)}\
+    .group h3{font-size:1rem;margin:1.25rem 0 .6rem;border-bottom:1px solid var(--line)}\
+    .group .note{font-size:.8rem;color:var(--muted);margin:0 0 .5rem}\
+    .sparklines{display:grid;grid-template-columns:repeat(auto-fill,minmax(13rem,1fr));gap:.9rem 1.25rem;margin:0}\
+    .sparkline{margin:0;min-width:0}\
+    .sparkline figcaption{display:flex;justify-content:space-between;gap:.5rem;font-size:.85rem;margin-bottom:.3rem}\
+    .sparkline .label{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\
+    .sparkline .value{font-weight:600;white-space:nowrap}\
+    .sparkline.tile figcaption{flex-direction:column;gap:0;margin:0}\
+    .sparkline.tile .value{font-size:1.3rem;line-height:1.25}\
+    .sparkline .chart{height:32px;margin-top:.3rem}\
+    .meter{position:relative;height:8px;border-radius:4px;background:var(--meter-track)}\
+    .meter .fill{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--meter)}\
+    .meter .tick{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;border-radius:1px;background:var(--tick);opacity:.55}\
+    .meter[data-level=amber]{background:var(--amber-track)}.meter[data-level=amber] .fill{background:var(--amber-fill)}\
+    .meter[data-level=red]{background:var(--red-track)}.meter[data-level=red] .fill{background:var(--red-fill)}\
+    .pill{display:inline-block;font-size:.75rem;font-weight:600;padding:.1rem .55rem;border-radius:999px;background:var(--good-track);color:var(--good)}\
+    .pill[data-level=amber]{background:var(--amber-track);color:var(--amber)}\
+    .pill[data-level=red]{background:var(--red-track);color:var(--red)}\
+    p.pill{margin:0 0 .4rem}\
+    .parts{display:flex;gap:2px;height:28px;margin:.25rem 0 .4rem}\
+    .parts .part{display:flex;align-items:center;min-width:0;overflow:hidden;white-space:nowrap;padding-left:.4rem;border-radius:4px;color:#fff;font-size:.75rem;font-weight:600}\
+    .parts .free{background:var(--line);color:var(--muted)}\
+    .legend{display:flex;flex-wrap:wrap;gap:.25rem 1rem;font-size:.8rem;color:var(--muted);margin:0 0 .75rem}\
+    .legend i{display:inline-block;width:.7rem;height:.7rem;border-radius:2px;margin-right:.3rem;vertical-align:-1px}\
+    .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(20rem,1fr));gap:1rem}\
+    .card,.vm{border:1px solid var(--line);border-radius:8px;padding:0 .9rem .9rem;min-width:0}\
+    .card[data-level=red],.vm[data-level=red]{border-color:var(--red-fill)}\
+    .card h3,.vm h3{border:0;margin:.7rem 0 .4rem;font-size:1rem}\
+    .card .sparklines,.vm .sparklines{grid-template-columns:repeat(auto-fill,minmax(8.5rem,1fr));gap:.6rem .9rem}\
+    .pods,.read-at{font-size:.8rem;color:var(--muted);margin:.2rem 0 .6rem}\
     .week-chart{margin:1rem 0 0;max-width:44rem}\
     .week-chart figcaption{font-size:.85rem}\
     .week-chart .chart{height:160px}\
-    .unavailable{color:#b91c1c}\
-    .vm h3{font-size:1rem;margin:1.25rem 0 .5rem;border-bottom:1px solid #e5e7eb}\
-    .vm .state{font-weight:400;margin-left:.5rem}\
-    .level-amber{color:#b45309;font-weight:600}\
-    .level-red{color:#b91c1c;font-weight:700}\
+    .unavailable{color:var(--red)}\
+    .vm .state{font-weight:600;margin-left:.5rem;vertical-align:1px}\
+    .level-amber{color:var(--amber);font-weight:600}\
+    .level-red{color:var(--red);font-weight:700}\
     table{border-collapse:collapse;width:100%;font-size:.9rem}\
-    .pods-table{overflow-x:auto}\
-    th,td{text-align:left;padding:.3rem .5rem;border-bottom:1px solid #e5e7eb;white-space:nowrap}\
-    tr.level-red th,tr.level-red td{color:#b91c1c}";
+    .pods-table,.volumes-table{overflow-x:auto}\
+    th,td{text-align:left;padding:.3rem .5rem;border-bottom:1px solid var(--line);white-space:nowrap}\
+    td.full{width:40%;min-width:6rem}\
+    td.full .meter{margin-bottom:.15rem}\
+    td.full span.share{font-size:.8rem}\
+    tr.level-red th,tr.level-red td{color:var(--red)}";
 
 /// Draws every `.sparkline .chart` and `.week-chart .chart` in the document from the points in its `data-points`
 /// (`{"t": [Unix seconds, ...], "v": [value, ...]}`), over the window between its `data-from` and `data-to`.
@@ -207,10 +254,11 @@ const STYLE: &str = "\
 /// `data-src` up to the query, and the same kind) moves its uPlot into the new element and only gets new data.
 const SPARKLINES_JS: &str = r##"
 let plots = new Map();
+const colour = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 function drawCharts() {
   const next = new Map();
   for (const chart of document.querySelectorAll(".sparkline .chart, .week-chart .chart")) {
-    const week = chart.closest(".week-chart") !== null, height = week ? 160 : 48;
+    const week = chart.closest(".week-chart") !== null, height = week ? 160 : 32;
     const key = (week ? "week " : "spark ") + chart.dataset.src.split("?")[0];
     const win = {from: Date.parse(chart.dataset.from) / 1000, to: Date.parse(chart.dataset.to) / 1000};
     const p = JSON.parse(chart.dataset.points), data = [p.t, p.v];
@@ -228,7 +276,7 @@ function drawCharts() {
       axes: [{show: week}, {show: week}],
       scales: {x: {time: true, range: () => [win.from, win.to]},
                y: chart.dataset.unit === "percent" ? {range: () => [0, 100]} : {}},
-      series: [{}, {stroke: "#2563eb", width: 1.5, fill: "rgba(37,99,235,0.12)", points: {show: false}}],
+      series: [{}, {stroke: colour("--chart"), width: 1.5, fill: colour("--chart-fill"), points: {show: false}}],
     }, data, chart);
     if (!next.has(key)) next.set(key, {u, win});
   }
@@ -412,9 +460,18 @@ fn sparkline(
         (None, Some(_)) => "unavailable".to_string(),
         (None, None) => NO_VALUE.to_string(),
     };
+    // A share, or a value with a limit it must stay under, is a meter: how close it is to full shows at a glance.
+    // Anything else is a tile, its value set large.
+    let (kind, meter) = match meter_scale(series) {
+        Some(scale) => (
+            "meter",
+            meter_bar(value, scale, series.threshold, level, &series.label),
+        ),
+        None => ("tile", String::new()),
+    };
     format!(
-        "<figure class=\"sparkline\"><figcaption><span class=\"label\">{}</span>\
-         <span class=\"value {}\" data-level=\"{}\">{}</span></figcaption>{}</figure>",
+        "<figure class=\"sparkline {kind}\"><figcaption><span class=\"label\">{}</span>\
+         <span class=\"value {}\" data-level=\"{}\">{}</span></figcaption>{meter}{}</figure>",
         escape(&series.label),
         level.css_class(),
         level.key(),
@@ -427,6 +484,58 @@ fn sparkline(
             window,
             SPARKLINE_STEP_SECONDS
         ),
+    )
+}
+
+/// The top of the scale `series` is shown against as a meter, or `None` when it is shown as a tile. Shares are out of
+/// 100; CPU Temperature is shown against 0–100 °C, as it has a limit it must stay under.
+fn meter_scale(series: &SeriesInfo) -> Option<f64> {
+    match (series.unit, series.threshold) {
+        (Unit::Percent, _) => Some(100.0),
+        (Unit::Celsius, Some(Threshold::CpuTemperature)) => Some(100.0),
+        _ => None,
+    }
+}
+
+/// A meter: a bar filled to `value` of 0..`scale`, coloured by `level`, with a tick where `threshold` turns amber and
+/// where it turns red. Empty, and not announced as a meter, without a value.
+fn meter_bar(
+    value: Option<f64>,
+    scale: f64,
+    threshold: Option<Threshold>,
+    level: Level,
+    label: &str,
+) -> String {
+    let share = |v: f64| (v / scale * 100.0).clamp(0.0, 100.0);
+    let ticks: String = threshold
+        .and_then(Threshold::marks)
+        .map(|(amber, red)| {
+            [amber, red]
+                .iter()
+                .map(|&at| {
+                    format!(
+                        "<span class=\"tick\" style=\"left:{:.1}%\"></span>",
+                        share(at)
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let (role, filled) = match value {
+        Some(v) => (
+            format!(
+                " role=\"meter\" aria-label=\"{}\" aria-valuemin=\"0\" aria-valuemax=\"{}\" aria-valuenow=\"{}\"",
+                escape(label),
+                significant(scale, 4),
+                significant(v, 4)
+            ),
+            share(v),
+        ),
+        None => (String::new(), 0.0),
+    };
+    format!(
+        "<div class=\"meter\" data-level=\"{}\"{role}><span class=\"fill\" style=\"width:{filled:.1}%\"></span>{ticks}</div>",
+        level.key()
     )
 }
 
@@ -458,9 +567,9 @@ fn sections(
             continue;
         }
         out.push_str(&format!(
-            "<section class=\"group {}\"><h3>{}</h3>",
-            section.key(),
-            section.title()
+            "<section class=\"group {key}\" id=\"{key}\"><h3>{}</h3>",
+            section.title(),
+            key = section.key(),
         ));
         if let Some(note) = section.note() {
             out.push_str(&format!("<p class=\"note\">{note}</p>"));
@@ -473,6 +582,8 @@ fn sections(
             ));
         } else if section == Section::DriveHealth {
             out.push_str(&self_assessment(shared));
+        } else if section == Section::StorageBreakdown {
+            out.push_str(&root_parts(&in_section, latest));
         }
         out.push_str("<div class=\"sparklines\">");
         for series in &in_section {
@@ -510,10 +621,289 @@ fn self_assessment(shared: &Shared) -> String {
     };
     format!(
         "<p class=\"self-assessment\">Self-assessment \
-         <span class=\"value {}\" data-level=\"{}\">{}</span></p>",
+         <span class=\"value pill {}\" data-level=\"{}\">{}</span></p>",
         level.css_class(),
         level.key(),
         verdict.as_str()
+    )
+}
+
+/// One cell of the Headline: a value, how worrying it is, and optionally a meter (the value out of 100, with the
+/// threshold whose marks it shows) and a line under it; or why its Source could not be read.
+enum Cell {
+    Shown {
+        value: String,
+        level: Level,
+        meter: Option<(f64, Option<Threshold>)>,
+        sub: Option<String>,
+    },
+    Unavailable(String),
+}
+
+impl Cell {
+    /// Nothing read yet, and nothing wrong.
+    fn none() -> Self {
+        Cell::Shown {
+            value: NO_VALUE.to_string(),
+            level: Level::Normal,
+            meter: None,
+            sub: None,
+        }
+    }
+}
+
+/// The Headline: one row at the top of the overview with the few values that say whether anything is wrong and how
+/// close the Machine is to its limits. Each cell is coloured by its Level and links to its section; a cell whose
+/// Source failed shows "unavailable", with the reason on hover, rather than an old value.
+fn headline(shared: &Shared) -> String {
+    let store = &shared.store;
+    let latest = store.latest_round(MACHINE).unwrap();
+    let value = |metric: &str| latest.as_ref().and_then(|round| round.value(metric));
+    let machine_error = store.source_error(MACHINE).unwrap();
+    // A Machine value is unavailable when the whole Machine failed, as its last values would look current, or when
+    // its own part failed and left no value.
+    let machine = |metric: &str, part: Option<Section>, shown: &dyn Fn(f64) -> Cell| -> Cell {
+        if let Some(reason) = &machine_error {
+            return Cell::Unavailable(reason.clone());
+        }
+        match value(metric) {
+            Some(v) => shown(v),
+            None => {
+                match part.and_then(|p| store.source_error(&section_source(MACHINE, p)).unwrap()) {
+                    Some(reason) => Cell::Unavailable(reason),
+                    None => Cell::none(),
+                }
+            }
+        }
+    };
+    let bytes = |b: f64| Unit::Bytes.format(b);
+
+    let cpu = machine(CPU_PERCENT, None, &|v| Cell::Shown {
+        value: Unit::Percent.format(v),
+        level: Level::Normal,
+        meter: Some((v, None)),
+        sub: None,
+    });
+    let memory = machine(
+        MEMORY_TOTAL_BYTES,
+        None,
+        &|total| match value(MEMORY_USED_BYTES).filter(|_| total > 0.0) {
+            Some(used) => {
+                let share = used / total * 100.0;
+                Cell::Shown {
+                    value: Unit::Percent.format(share),
+                    level: Threshold::Memory.level(share),
+                    meter: Some((share, Some(Threshold::Memory))),
+                    sub: Some(format!("{} used of {}", bytes(used), bytes(total))),
+                }
+            }
+            None => Cell::none(),
+        },
+    );
+    let root = machine(FS_ROOT_USED_PERCENT, Some(Section::Storage), &|v| {
+        Cell::Shown {
+            value: Unit::Percent.format(v),
+            level: Threshold::Filesystem.level(v),
+            meter: Some((v, Some(Threshold::Filesystem))),
+            sub: value(FS_ROOT_TOTAL_BYTES).map(|total| format!("of {}", bytes(total))),
+        }
+    });
+    let temperature = machine(CPU_TEMPERATURE_PACKAGE, Some(Section::Temperature), &|v| {
+        Cell::Shown {
+            value: Unit::Celsius.format(v),
+            level: Threshold::CpuTemperature.level(v),
+            meter: Some((v, Some(Threshold::CpuTemperature))),
+            sub: None,
+        }
+    });
+    let ssd = match store.source_error(SMART).unwrap() {
+        Some(reason) => Cell::Unavailable(reason),
+        None => drive_cell(shared, latest.as_ref()),
+    };
+    let apps = match store.source_error(KUBERNETES).unwrap() {
+        Some(reason) => Cell::Unavailable(reason),
+        None => match apps_snapshot(shared) {
+            Some((_, reading)) => {
+                let healthy = reading
+                    .apps
+                    .iter()
+                    .filter(|a| a.level() == Level::Normal)
+                    .count();
+                share_cell(healthy, reading.apps.len())
+            }
+            None => Cell::none(),
+        },
+    };
+    let vms = match store.source_error(LIBVIRT).unwrap() {
+        Some(reason) => Cell::Unavailable(reason),
+        None => match store.snapshot::<Vec<VmListing>>(VMS_SNAPSHOT).unwrap() {
+            Some((_, vms)) => {
+                let running = vms.iter().filter(|vm| vm.state == VmState::Running).count();
+                share_cell(running, vms.len())
+            }
+            None => Cell::none(),
+        },
+    };
+
+    let cells = [
+        ("CPU", "#cpu", cpu),
+        ("Memory", "#memory", memory),
+        ("/ full", "#storage", root),
+        ("CPU temperature", "#temperature", temperature),
+        ("SSD life", "#drive_health", ssd),
+        ("Apps healthy", "#apps", apps),
+        ("VMs running", "#vms", vms),
+    ];
+    let cells: String = cells
+        .into_iter()
+        .map(|(label, href, cell)| headline_cell(label, href, cell))
+        .collect();
+    format!("<nav class=\"headline\" aria-label=\"Headline\">{cells}</nav>")
+}
+
+/// `ok` of `all` (Apps healthy, VMs running), red unless all are.
+fn share_cell(ok: usize, all: usize) -> Cell {
+    Cell::Shown {
+        value: format!("{ok}/{all}"),
+        level: if ok < all { Level::Red } else { Level::Normal },
+        meter: None,
+        sub: None,
+    }
+}
+
+/// The SSD's cell: its remaining life, red when the self-assessment failed or an error counter is above 0, which
+/// the line under it then says; the self-assessment in place of the life when the drive doesn't report one.
+fn drive_cell(shared: &Shared, latest: Option<&Round>) -> Cell {
+    let verdict = shared
+        .store
+        .snapshot::<SelfAssessment>(SMART)
+        .unwrap()
+        .map(|(_, verdict)| verdict);
+    let failed = verdict == Some(SelfAssessment::Failed);
+    let errors = shared
+        .store
+        .series_of(MACHINE)
+        .unwrap()
+        .iter()
+        .filter(|s| s.threshold == Some(Threshold::ErrorCounter))
+        .any(|s| {
+            latest
+                .and_then(|round| round.value(&s.metric))
+                .is_some_and(|v| v > 0.0)
+        });
+    let life = latest.and_then(|round| round.value(SSD_REMAINING_LIFE));
+    let mut level = life.map_or(Level::Normal, |v| Threshold::RemainingLife.level(v));
+    if failed || errors {
+        level = Level::Red;
+    }
+    let sub = if failed {
+        Some("Self-assessment FAILED".to_string())
+    } else if errors {
+        Some("Error counter above 0".to_string())
+    } else {
+        verdict.map(|v| format!("Self-assessment {}", v.as_str()))
+    };
+    Cell::Shown {
+        value: life.map_or_else(
+            || verdict.map_or(NO_VALUE.to_string(), |v| v.as_str().to_string()),
+            |v| Unit::Percent.format(v),
+        ),
+        level,
+        meter: life.map(|v| (v, Some(Threshold::RemainingLife))),
+        sub,
+    }
+}
+
+/// One cell of the Headline, labelled `label`, linking to `href`. Amber and red say so in words beside the label, not
+/// only in colour.
+fn headline_cell(label: &str, href: &str, cell: Cell) -> String {
+    match cell {
+        Cell::Unavailable(reason) => format!(
+            "<a class=\"headline-cell\" href=\"{href}\" data-level=\"unavailable\" title=\"{}\">\
+             <span class=\"label\">{}</span><span class=\"value\">{NO_VALUE}</span>\
+             <span class=\"sub\">unavailable</span></a>",
+            escape(&reason),
+            escape(label),
+        ),
+        Cell::Shown {
+            value,
+            level,
+            meter,
+            sub,
+        } => {
+            let mark = match level {
+                Level::Normal => "",
+                Level::Amber => "<span class=\"mark amber\">▲ amber</span>",
+                Level::Red => "<span class=\"mark red\">● red</span>",
+            };
+            let meter = meter.map_or(String::new(), |(v, threshold)| {
+                meter_bar(Some(v), 100.0, threshold, level, label)
+            });
+            let sub = sub.map_or(String::new(), |sub| {
+                format!("<span class=\"sub\">{}</span>", escape(&sub))
+            });
+            format!(
+                "<a class=\"headline-cell\" href=\"{href}\" data-level=\"{}\">\
+                 <span class=\"label\">{}{mark}</span><span class=\"value {}\">{}</span>{meter}{sub}</a>",
+                level.key(),
+                escape(label),
+                level.css_class(),
+                escape(&value),
+            )
+        }
+    }
+}
+
+/// What fills `/` as one bar split into its parts (`parts`, the Series of the section), each as wide as its share of
+/// `/`'s total, then what is free, with a legend naming each part and its size. Nothing until a part and `/`'s total
+/// have been read.
+fn root_parts(parts: &[&SeriesInfo], latest: Option<&Round>) -> String {
+    let Some(round) = latest else {
+        return String::new();
+    };
+    let Some(total) = round.value(FS_ROOT_TOTAL_BYTES).filter(|t| *t > 0.0) else {
+        return String::new();
+    };
+    let (mut bar, mut legend) = (String::new(), String::new());
+    let mut segment = |label: &str, bytes: f64, colour: &str, class: &str| {
+        let share = bytes / total * 100.0;
+        let size = Unit::Bytes.format(bytes);
+        // A share too narrow to hold its number prints none; the legend and the hover still give it.
+        let inside = if share >= 8.0 {
+            format!("{share:.0}%")
+        } else {
+            String::new()
+        };
+        bar.push_str(&format!(
+            "<div class=\"{class}\" style=\"flex:0 1 {share:.2}%;background:{colour}\" title=\"{label}: {size}, {share:.0}% of /\">{inside}</div>",
+            label = escape(label),
+        ));
+        legend.push_str(&format!(
+            "<span><i style=\"background:{colour}\"></i>{} {}</span>",
+            escape(label),
+            escape(&size)
+        ));
+    };
+    let mut any = false;
+    for (n, part) in parts.iter().enumerate() {
+        if let Some(bytes) = round.value(&part.metric) {
+            segment(
+                &part.label,
+                bytes,
+                &format!("var(--part-{})", n % 4 + 1),
+                "part",
+            );
+            any = true;
+        }
+    }
+    if !any {
+        return String::new();
+    }
+    if let Some(free) = round.value(FS_ROOT_FREE_BYTES) {
+        segment("Free", free, "var(--line)", "part free");
+    }
+    format!(
+        "<div class=\"parts\" role=\"img\" aria-label=\"What fills /\">{bar}</div><p class=\"legend\">{legend}</p>"
     )
 }
 
@@ -535,28 +925,9 @@ fn machine_card(shared: &Shared) -> String {
             escape(&reason)
         );
     }
+    // CPU and memory at a glance are on the Headline, above.
     let sections = sections(shared, MACHINE, latest.as_ref(), true);
-    let Some(round) = latest else {
-        return format!("{read_at}{sections}");
-    };
-    let shown = |metric: &str, unit: Unit| {
-        round
-            .value(metric)
-            .map_or(NO_VALUE.to_string(), |v| unit.format(v))
-    };
-    let available = match (
-        round.value(MEMORY_TOTAL_BYTES),
-        round.value(MEMORY_USED_BYTES),
-    ) {
-        (Some(total), Some(used)) => Unit::Bytes.format(total - used),
-        _ => NO_VALUE.to_string(),
-    };
-    format!(
-        "<p>CPU {}</p><p>Memory {} used, {available} available, {} total</p>{read_at}{sections}",
-        shown(CPU_PERCENT, Unit::Percent),
-        shown(MEMORY_USED_BYTES, Unit::Bytes),
-        shown(MEMORY_TOTAL_BYTES, Unit::Bytes),
-    )
+    format!("{read_at}{sections}")
 }
 
 /// Every App with its Status, its Pod count and its CPU and memory sparklines, then the Pods no App owns. When the
@@ -573,14 +944,16 @@ fn apps_section(shared: &Shared) -> String {
 
     let window = sparkline_window(shared);
     let usage = VolumeUsage::latest(shared);
+    out.push_str("<div class=\"cards\">");
     for app in &reading.apps {
         let subject = app_subject(&app.name);
         let latest = shared.store.latest_round(&subject).unwrap();
         // Only this round's values: an App whose metrics are missing now shows none rather than old ones.
         let latest = latest.filter(|round| round.at == at);
         out.push_str(&format!(
-            "<section class=\"group app\"><h3><a href=\"{}\">{}</a></h3>\
+            "<section class=\"group app card\" data-level=\"{}\"><h3><a href=\"{}\">{}</a></h3>\
              {}<p class=\"pods\">{}</p><div class=\"sparklines\">",
+            app.level().key(),
             escape(&app_path(&app.name)),
             escape(&app.name),
             app_status(app),
@@ -598,9 +971,10 @@ fn apps_section(shared: &Shared) -> String {
         }
         out.push_str("</div>");
         out.push_str(&volume_total(&app.volumes, &usage));
-        out.push_str(&volumes_table(&app.volumes, &usage));
+        out.push_str(&volumes_table(&app.volumes, &usage, true));
         out.push_str("</section>");
     }
+    out.push_str("</div>");
 
     let unowned = &reading.unowned_pods;
     if !unowned.is_empty() {
@@ -619,7 +993,7 @@ fn apps_section(shared: &Shared) -> String {
     if !unowned.is_empty() {
         out.push_str(&format!(
             "<section class=\"group unowned-volumes\"><h3>Volumes not in any App</h3>{}{}</section>",
-            volumes_table(&unowned, &usage),
+            volumes_table(&unowned, &usage, true),
             volume_week_charts(shared, &unowned),
         ));
     }
@@ -720,7 +1094,7 @@ fn volumes_section(volumes: &[Volume], usage: &VolumeUsage) -> String {
     format!(
         "<section class=\"volumes\"><h2>Volumes</h2>{}{}</section>",
         volume_total(volumes, usage),
-        volumes_table(volumes, usage),
+        volumes_table(volumes, usage, false),
     )
 }
 
@@ -742,21 +1116,43 @@ fn volume_week_charts(shared: &Shared, volumes: &[Volume]) -> String {
     out
 }
 
-/// A table of Volumes, each with its used space and capacity; nothing when there are none.
-fn volumes_table(volumes: &[Volume], usage: &VolumeUsage) -> String {
+/// A table of Volumes, each with its used space and capacity, and with `meters` a meter of how full it is, coloured
+/// by [`Threshold::Volume`]; nothing when there are none.
+fn volumes_table(volumes: &[Volume], usage: &VolumeUsage, meters: bool) -> String {
     if volumes.is_empty() {
         return String::new();
     }
-    let mut out = String::from(
-        "<div class=\"volumes-table\"><table><thead><tr><th>Volume</th><th>Used</th><th>Capacity</th></tr></thead><tbody>",
+    let full_heading = if meters { "<th>Full</th>" } else { "" };
+    let mut out = format!(
+        "<div class=\"volumes-table\"><table><thead><tr><th>Volume</th><th>Used</th><th>Capacity</th>{full_heading}</tr></thead><tbody>",
     );
     for volume in volumes {
         let bytes =
             |b: Option<u64>| b.map_or(NO_VALUE.to_string(), |b| Unit::Bytes.format(b as f64));
+        let used = usage.of(volume);
+        let share = match (used, volume.capacity_bytes) {
+            (Some(used), Some(capacity)) if capacity > 0 => {
+                Some(used as f64 / capacity as f64 * 100.0)
+            }
+            _ => None,
+        };
+        let level = share.map_or(Level::Normal, |s| Threshold::Volume.level(s));
+        let full = if meters {
+            let label = format!("{}/{} full", volume.namespace, volume.name);
+            format!(
+                "<td class=\"full\">{}<span class=\"share\">{}</span></td>",
+                meter_bar(share, 100.0, Some(Threshold::Volume), level, &label),
+                share.map_or(NO_VALUE.to_string(), |s| Unit::Percent.format(s)),
+            )
+        } else {
+            String::new()
+        };
         out.push_str(&format!(
-            "<tr class=\"volume\" data-volume=\"{ns}/{name}\"><th>{ns}/{name}</th>\
-             <td class=\"used\">{}</td><td class=\"capacity\">{}</td></tr>",
-            escape(&bytes(usage.of(volume))),
+            "<tr class=\"volume {}\" data-volume=\"{ns}/{name}\" data-level=\"{}\"><th>{ns}/{name}</th>\
+             <td class=\"used\">{}</td><td class=\"capacity\">{}</td>{full}</tr>",
+            level.css_class(),
+            level.key(),
+            escape(&bytes(used)),
             escape(&bytes(volume.capacity_bytes)),
             ns = escape(&volume.namespace),
             name = escape(&volume.name),
@@ -847,7 +1243,7 @@ fn apps_header(shared: &Shared, read_at: Option<Timestamp>) -> Result<String, St
 fn app_status(app: &crate::sources::App) -> String {
     let level = app.level();
     format!(
-        "<p class=\"status {}\" data-level=\"{}\">{}, {}</p>",
+        "<p class=\"status pill {}\" data-level=\"{}\">{}, {}</p>",
         level.css_class(),
         level.key(),
         escape(&app.sync),
@@ -947,11 +1343,11 @@ fn vms(shared: &Shared) -> String {
         return format!("<p>No VMs.</p><p class=\"read-at\">Last read {read_at}</p>");
     }
     let window = sparkline_window(shared);
-    let mut out = String::new();
+    let mut out = String::from("<div class=\"cards\">");
     for vm in vms {
         let level = vm.state.level();
         out.push_str(&format!(
-            "<article class=\"vm\" data-vm=\"{name}\"><h3>{name}<span class=\"state {}\" data-level=\"{}\">{}</span></h3>",
+            "<article class=\"vm\" data-vm=\"{name}\"><h3>{name}<span class=\"state pill {}\" data-level=\"{}\">{}</span></h3>",
             level.css_class(),
             level.key(),
             vm.state.label(),
@@ -975,6 +1371,7 @@ fn vms(shared: &Shared) -> String {
         }
         out.push_str("</article>");
     }
+    out.push_str("</div>");
     out.push_str(&format!(
         "<p class=\"note\">CPU is a share of the VM's own vCPUs; memory used is what it holds on the Machine.</p>\
          <p class=\"read-at\">Last read {read_at}</p>"

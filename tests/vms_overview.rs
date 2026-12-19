@@ -41,7 +41,7 @@ fn stopped(name: &str, state: VmState) -> Vm {
 /// The VMs section of the overview.
 fn vms_section(page: &str) -> &str {
     let start = page
-        .find("<section class=\"vms\">")
+        .find("<section class=\"vms\"")
         .unwrap_or_else(|| panic!("no VMs section: {page}"));
     let rest = &page[start..];
     &rest[..rest.find("</section>").unwrap()]
