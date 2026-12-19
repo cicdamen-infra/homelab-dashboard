@@ -85,6 +85,22 @@ impl Threshold {
         }
     }
 
+    /// Where the value turns amber and red, in words for the owner, such as "Amber from 80%, red from 90%.".
+    pub fn describe(self) -> String {
+        let bounds = self.bounds();
+        let unit = match self {
+            Threshold::CpuTemperature => " °C",
+            Threshold::ErrorCounter => return "Red as soon as it is above 0.".to_string(),
+            _ => "%",
+        };
+        let (amber, red) = (bounds.amber, bounds.red);
+        if bounds.lower_is_worse {
+            format!("Amber at {amber}{unit} or less, red at {red}{unit} or less.")
+        } else {
+            format!("Amber from {amber}{unit}, red from {red}{unit}.")
+        }
+    }
+
     /// How worrying `value` is.
     pub fn level(self, value: f64) -> Level {
         self.bounds().level(value)
