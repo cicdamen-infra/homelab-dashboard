@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<!--
+  PROTOTYPE, throw away. Issue #30.
+  Three layouts of the redesigned overview (/), switchable via #a / #b / #c (or ?variant=) or the bar at the bottom (← → keys).
+  All values and sparkline points are made up; nothing here is wired to the collector.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview prototype</title>
+<meta name="claude:search" content="A throwaway mock of a homelab server dashboard overview page, in three switchable layouts: sections with meters and stat tiles, a dense status board, and limits versus activity. A headline row of key figures sits on top; bars show how full things are with amber and red threshold marks. Values are made up.">
+<style>
+:root{
+  --text:#111827; --muted:#6b7280; --border:#e5e7eb; --surface:#ffffff; --surface-2:#f9fafb;
+  --accent:#2563eb; --accent-track:#dbeafe; --accent-fill-soft:rgba(37,99,235,.12);
+  --amber:#b45309; --amber-fill:#f59e0b; --amber-track:#fef3c7;
+  --red:#b91c1c; --red-fill:#dc2626; --red-track:#fee2e2;
+  --good:#15803d; --good-track:#dcfce7;
+  --mark:#374151;
+}
+*{box-sizing:border-box}
+body{font-family:system-ui,sans-serif;margin:0 auto;padding:0 1rem 5rem;max-width:72rem;color:var(--text);background:var(--surface)}
+h1{font-size:1.25rem;margin:1rem 0 .25rem}
+h2{font-size:1.1rem;margin:2rem 0 .5rem}
+.lastread{font-size:.8rem;color:var(--muted);margin:0 0 .75rem}
+.proto-note{font-size:.75rem;background:#fef9c3;border:1px solid #fde047;padding:.35rem .6rem;border-radius:6px;margin:.75rem 0}
+a{color:inherit}
+
+/* Headline */
+.headline{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5rem,1fr));gap:.5rem;margin:.5rem 0 1rem}
+.hl{display:block;text-decoration:none;border:1px solid var(--border);border-radius:8px;padding:.6rem .75rem;background:var(--surface)}
+.hl .k{font-size:.78rem;color:var(--muted)}
+.hl .v{font-size:1.6rem;font-weight:600;line-height:1.2;margin-top:.15rem}
+.hl .bar{margin-top:.4rem}
+.hl[data-level=amber]{border-color:var(--amber-fill);background:var(--amber-track)}
+.hl[data-level=red]{border-color:var(--red-fill);background:var(--red-track)}
+.hl[data-level=none]{color:var(--muted)}
+.hl[data-level=none] .v{color:var(--muted)}
+.lvl{font-size:.72rem;font-weight:700;margin-left:.3rem;vertical-align:middle}
+.lvl.amber{color:var(--amber)} .lvl.red{color:var(--red)}
+
+/* Meter */
+.meter{position:relative;height:8px;border-radius:4px;background:var(--accent-track)}
+.meter .fill{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--accent)}
+.meter .tick{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--mark);opacity:.55;border-radius:1px}
+.meter.amber{background:var(--amber-track)} .meter.amber .fill{background:var(--amber-fill)}
+.meter.red{background:var(--red-track)} .meter.red .fill{background:var(--red-fill)}
+.meter.thin{height:5px}
+
+/* Figure: meter or tile with label, value, sparkline */
+.figs{display:grid;grid-template-columns:repeat(auto-fill,minmax(13rem,1fr));gap:.75rem 1rem}
+.fig{margin:0;min-width:0}
+.fig .cap{display:flex;justify-content:space-between;gap:.5rem;font-size:.85rem;margin-bottom:.3rem}
+.fig .cap .label{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fig .cap .val{font-weight:600;white-space:nowrap}
+.fig .sub{font-size:.75rem;color:var(--muted);margin-top:.25rem}
+.fig.tile .big{font-size:1.35rem;font-weight:600;line-height:1.2}
+.fig.tile .label{font-size:.8rem;color:var(--muted)}
+.spark{display:block;width:100%;height:24px;margin-top:.3rem;overflow:visible}
+.spark.tall{height:32px}
+.val.amber,.v.amber,.big.amber{color:var(--amber)} .val.red,.v.red,.big.red{color:var(--red)}
+
+/* Sections */
+.group h3{font-size:.95rem;margin:1.25rem 0 .6rem;border-bottom:1px solid var(--border);padding-bottom:.2rem}
+.note{font-size:.78rem;color:var(--muted);margin:-.3rem 0 .6rem}
+
+/* Pills */
+.pill{display:inline-flex;align-items:center;gap:.3rem;font-size:.75rem;font-weight:600;padding:.1rem .5rem;border-radius:999px;background:var(--good-track);color:var(--good);white-space:nowrap}
+.pill.red{background:var(--red-track);color:var(--red)}
+.pill.amber{background:var(--amber-track);color:var(--amber)}
+.pill.neutral{background:var(--surface-2);color:var(--muted);border:1px solid var(--border)}
+
+/* Stacked bar */
+.stack{display:flex;gap:2px;height:28px;margin:.25rem 0 .4rem}
+.stack .seg{border-radius:4px;color:#fff;font-size:.72rem;font-weight:600;display:flex;align-items:center;padding-left:.4rem;white-space:nowrap;overflow:hidden}
+.legend{display:flex;flex-wrap:wrap;gap:.25rem 1rem;font-size:.78rem;color:var(--muted)}
+.legend i{display:inline-block;width:.7rem;height:.7rem;border-radius:2px;margin-right:.3rem;vertical-align:-1px}
+
+/* Cards */
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(19rem,1fr));gap:1rem}
+.card{border:1px solid var(--border);border-radius:8px;padding:.75rem .9rem}
+.card.red{border-color:var(--red-fill)}
+.card header{display:flex;justify-content:space-between;align-items:center;gap:.5rem;margin-bottom:.6rem}
+.card header a{font-weight:600}
+.card .meta{font-size:.78rem;color:var(--muted);margin-bottom:.6rem}
+.card .figs{grid-template-columns:1fr 1fr;gap:.6rem .9rem}
+
+/* Variant B: status board rows */
+.board{width:100%;border-collapse:collapse;font-size:.85rem}
+.board th{text-align:left;font-size:.95rem;padding:1.25rem 0 .3rem;border-bottom:1px solid var(--border)}
+.board td{padding:.3rem .5rem .3rem 0;border-bottom:1px solid var(--surface-2);vertical-align:middle}
+.board td.name{color:var(--muted);white-space:nowrap;width:12rem;max-width:12rem;overflow:hidden;text-overflow:ellipsis}
+.board td.viz{width:40%}
+.board td.num{font-weight:600;white-space:nowrap;width:9rem;font-variant-numeric:tabular-nums}
+.board td.trend{width:28%}
+.board .spark{margin:0;height:20px}
+.board tr.red td.name,.board tr.red td.num{color:var(--red)}
+.board tr.amber td.name,.board tr.amber td.num{color:var(--amber)}
+@media (max-width:40rem){.board td.trend{display:none}.board td.name{width:8rem;max-width:8rem}}
+
+/* Variant C: limits vs activity */
+.split{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:2rem}
+@media (max-width:50rem){.split{grid-template-columns:1fr}}
+.limits .row{display:grid;grid-template-columns:minmax(0,10rem) minmax(0,1fr) 6.5rem;gap:.75rem;align-items:center;padding:.35rem 0;font-size:.85rem;border-bottom:1px solid var(--surface-2)}
+.limits .row .name{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.limits .row .num{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.limits .row.amber .name,.limits .row.amber .num{color:var(--amber)}
+.limits .row.red .name,.limits .row.red .num{color:var(--red)}
+.limits .scope{font-size:.72rem;color:var(--muted);margin-left:.3rem}
+.activity .figs{grid-template-columns:1fr 1fr}
+.strip{display:flex;flex-wrap:wrap;gap:.4rem}
+.strip a{text-decoration:none}
+
+/* Tooltip */
+#tip{position:fixed;pointer-events:none;background:#111827;color:#fff;font-size:.75rem;padding:.25rem .45rem;border-radius:4px;display:none;z-index:20;white-space:nowrap}
+
+/* Prototype switcher (not part of the design) */
+#switcher{position:fixed;left:50%;bottom:1rem;transform:translateX(-50%);display:flex;align-items:center;gap:.5rem;background:#111827;color:#fff;border-radius:999px;padding:.35rem .5rem;box-shadow:0 6px 20px rgba(0,0,0,.3);font-size:.85rem;z-index:30}
+#switcher button{background:#374151;color:#fff;border:0;border-radius:999px;width:2rem;height:2rem;cursor:pointer;font-size:1rem}
+#switcher span{min-width:13rem;text-align:center}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="tip"></div>
+<div id="switcher"><button id="prev" aria-label="Previous variant">←</button><span id="vlabel"></span><button id="next" aria-label="Next variant">→</button></div>
+
+<script>
+// ---------- Made-up data, shaped like what the collector has ----------
+const GiB = 1024 ** 3;
+const D = {
+  machine: {
+    cpu: 23, cores: [31, 18, 27, 16], load: [1.12, 0.96, 0.88], uptime: "12 d 4 h",
+    memUsed: 11.4 * GiB, memTotal: 16 * GiB, swapUsed: 0.3 * GiB, swapTotal: 2 * GiB,
+    net: [["enp3s0 in", 1.2e6], ["enp3s0 out", 2.4e5]],
+    disk: [["sda read", 3.4e6], ["sda write", 8.2e5]],
+    power: [["Package", 14.2], ["Core", 6.1], ["Uncore", 0.8]],
+    temp: 62, coreTemps: [["Core 0", 58], ["Core 1", 61], ["Core 2", 59], ["Core 3", 60]],
+    fs: [["/", 194 * GiB, 234 * GiB], ["/boot", 0.3 * GiB, 0.95 * GiB], ["/boot/efi", 0.011 * GiB, 0.5 * GiB]],
+    unallocated: 12 * GiB,
+    fills: [["Container images", 62 * GiB], ["Volumes", 88 * GiB], ["Logs", 9 * GiB], ["Other", 35 * GiB]],
+    ssd: { temp: 41, hours: 14212, life: 94, errors: 0, verdict: "PASSED" },
+  },
+  apps: [
+    { name: "jellyfin", sync: "Synced", health: "Healthy", pods: 1, cpu: 0.42, mem: 1.3 * GiB,
+      volumes: [["config", 2.1 * GiB, 5 * GiB], ["cache", 18 * GiB, 20 * GiB]] },
+    { name: "immich", sync: "Synced", health: "Healthy", pods: 4, cpu: 0.18, mem: 2.6 * GiB,
+      volumes: [["library", 61 * GiB, 100 * GiB], ["postgres", 3.2 * GiB, 10 * GiB]] },
+    { name: "paperless", sync: "OutOfSync", health: "Healthy", pods: 3, cpu: 0.05, mem: 0.7 * GiB,
+      volumes: [["data", 4.4 * GiB, 10 * GiB]] },
+    { name: "home-assistant", sync: "Synced", health: "Healthy", pods: 1, cpu: 0.09, mem: 0.5 * GiB,
+      volumes: [["config", 1.1 * GiB, 5 * GiB]] },
+    { name: "vaultwarden", sync: "Synced", health: "Healthy", pods: 1, cpu: 0.01, mem: 0.06 * GiB,
+      volumes: [["data", 0.2 * GiB, 1 * GiB]] },
+    { name: "gitea", sync: "Synced", health: "Healthy", pods: 2, cpu: 0.03, mem: 0.4 * GiB,
+      volumes: [["repos", 6.8 * GiB, 20 * GiB]] },
+  ],
+  vms: [
+    { name: "haos", state: "running", cpu: 4, memUsed: 1.6 * GiB, memTotal: 2 * GiB, disk: [3e4, 1.2e5], net: [8e3, 4e3] },
+    { name: "win11", state: "running", cpu: 11, memUsed: 7.6 * GiB, memTotal: 8 * GiB, disk: [2.1e5, 9e4], net: [5e4, 1e4] },
+  ],
+};
+
+// ---------- Levels (thresholds as agreed in #30) ----------
+const T = {
+  filesystem: { amber: 80, red: 90 }, memory: { amber: 80, red: 90 }, volume: { amber: 80, red: 90 },
+  cpuTemp: { amber: 80, red: 90 }, life: { amber: 30, red: 10, falling: true },
+};
+function level(v, t) {
+  if (!t) return "normal";
+  if (t.falling) return v <= t.red ? "red" : v <= t.amber ? "amber" : "normal";
+  return v >= t.red ? "red" : v >= t.amber ? "amber" : "normal";
+}
+const LVL_TEXT = { amber: "▲ amber", red: "● red" };
+const lvlBadge = l => LVL_TEXT[l] ? `<span class="lvl ${l}">${LVL_TEXT[l]}</span>` : "";
+
+// ---------- Formatting ----------
+function bytes(b) {
+  const u = ["B", "KiB", "MiB", "GiB", "TiB"]; let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return (b >= 100 || i === 0 ? b.toFixed(0) : b >= 10 ? b.toFixed(1) : b.toFixed(2)) + " " + u[i];
+}
+const rate = b => bytes(b) + "/s";
+const pct = v => Math.round(v) + " %";
+
+// ---------- Fake 24 h series (deterministic random walk ending at the current value) ----------
+let seed = 7;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+function series(end, wobble, lo = 0, hi = Infinity) {
+  const n = 96, out = new Array(n); let v = end;
+  for (let i = n - 1; i >= 0; i--) { out[i] = v; v = Math.min(hi, Math.max(lo, v + (rnd() - 0.5) * wobble)); }
+  return out;
+}
+
+// ---------- Components ----------
+let sparkId = 0; const sparkData = {};
+function spark(values, fmt, opts = {}) {
+  const id = "s" + sparkId++; sparkData[id] = { values, fmt };
+  const w = 200, h = 24;
+  const lo = opts.min ?? Math.min(...values), hi = opts.max ?? Math.max(...values), span = hi - lo || 1;
+  const pts = values.map((v, i) => [(i / (values.length - 1)) * w, h - ((v - lo) / span) * h]);
+  const line = pts.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ");
+  return `<svg class="spark${opts.tall ? " tall" : ""}" data-spark="${id}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="24 hour trend">
+    <polygon points="0,${h} ${line} ${w},${h}" fill="var(--accent-fill-soft)"/>
+    <polyline points="${line}" fill="none" stroke="var(--accent)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
+}
+function meterBar(p, lvl, marks = [], thin = false) {
+  const ticks = marks.map(m => `<span class="tick" style="left:calc(${m}% - 1px)"></span>`).join("");
+  return `<div class="meter ${lvl}${thin ? " thin" : ""}" role="meter" aria-valuenow="${Math.round(p)}" aria-valuemin="0" aria-valuemax="100">
+    <span class="fill" style="width:${Math.min(100, p)}%"></span>${ticks}</div>`;
+}
+// A meter figure: label, value, bar with threshold ticks, sparkline.
+function meter({ label, p, shown, t, sub, trend, marks }) {
+  const l = level(p, t), m = marks ?? (t ? [t.amber, t.red] : []);
+  return `<figure class="fig meter-fig"><div class="cap"><span class="label">${label}</span>
+    <span class="val ${l}">${shown ?? pct(p)}${lvlBadge(l)}</span></div>
+    ${meterBar(p, l, m)}${sub ? `<div class="sub">${sub}</div>` : ""}${trend ?? ""}</figure>`;
+}
+// A stat tile: big value, label, sparkline.
+function tile({ label, shown, trend, cls = "" }) {
+  return `<figure class="fig tile"><div class="label">${label}</div><div class="big ${cls}">${shown}</div>${trend ?? ""}</figure>`;
+}
+function pill(text, lvl) { return `<span class="pill ${lvl === "red" ? "red" : lvl === "amber" ? "amber" : lvl === "neutral" ? "neutral" : ""}">${lvl === "red" ? "●" : lvl === "amber" ? "▲" : "✓"} ${text}</span>`; }
+
+// ---------- Derived ----------
+const M = D.machine;
+const memP = M.memUsed / M.memTotal * 100, swapP = M.swapUsed / M.swapTotal * 100;
+const rootP = M.fs[0][1] / M.fs[0][2] * 100;
+const appLevel = a => (a.sync === "Synced" && a.health === "Healthy") ? "normal" : "red";
+const appsOk = D.apps.filter(a => appLevel(a) === "normal").length;
+const vmsUp = D.vms.filter(v => v.state === "running").length;
+const ssdLevel = (M.ssd.verdict === "FAILED" || M.ssd.errors > 0) ? "red" : level(M.ssd.life, T.life);
+
+// Sparkline series made once so every variant shows the same trend for the same Series.
+const S = {
+  cpu: series(M.cpu, 14, 2, 100), mem: series(memP, 3, 30, 100), swap: series(swapP, 1, 0, 100),
+  temp: series(M.temp, 4, 35, 100), root: series(rootP, .15, 0, 100), life: series(M.ssd.life, 0, 0, 100),
+  cores: M.cores.map(c => series(c, 16, 0, 100)), load: M.load.map(l => series(l, .4, 0, 8)),
+  net: M.net.map(n => series(n[1], n[1] * .6, 0)), disk: M.disk.map(n => series(n[1], n[1] * .8, 0)),
+  power: M.power.map(n => series(n[1], n[1] * .3, 0)), coreTemps: M.coreTemps.map(c => series(c[1], 4, 35, 100)),
+  fs: M.fs.map(f => series(f[1] / f[2] * 100, .1, 0, 100)), ssdTemp: series(M.ssd.temp, 2, 25, 70),
+  apps: Object.fromEntries(D.apps.map(a => [a.name, { cpu: series(a.cpu, a.cpu * .8, 0), mem: series(a.mem, a.mem * .1, 0),
+    vols: a.volumes.map(v => series(v[1] / v[2] * 100, .3, 0, 100)) }])),
+  vms: Object.fromEntries(D.vms.map(v => [v.name, { cpu: series(v.cpu, 6, 0, 100), mem: series(v.memUsed / v.memTotal * 100, 2, 0, 100),
+    din: series(v.disk[0], v.disk[0], 0), dout: series(v.disk[1], v.disk[1], 0), nin: series(v.net[0], v.net[0], 0), nout: series(v.net[1], v.net[1], 0) }])),
+};
+const P = { min: 0, max: 100 };
+
+function headline() {
+  const cells = [
+    { k: "CPU", v: pct(M.cpu), l: "normal", href: "#cpu", p: M.cpu, marks: [] },
+    { k: "Memory", v: pct(memP), l: level(memP, T.memory), href: "#memory", p: memP, marks: [80, 90] },
+    { k: "/ full", v: pct(rootP), l: level(rootP, T.filesystem), href: "#storage", p: rootP, marks: [80, 90] },
+    { k: "CPU temperature", v: M.temp + " °C", l: level(M.temp, T.cpuTemp), href: "#temperature", p: M.temp, marks: [80, 90] },
+    { k: "SSD life", v: pct(M.ssd.life), l: ssdLevel, href: "#drive-health", p: M.ssd.life, marks: [10, 30] },
+    { k: "Apps healthy", v: `${appsOk}/${D.apps.length}`, l: appsOk < D.apps.length ? "red" : "normal", href: "#apps" },
+    { k: "VMs running", v: `${vmsUp}/${D.vms.length}`, l: vmsUp < D.vms.length ? "red" : "normal", href: "#vms" },
+  ];
+  return `<div class="headline">${cells.map(c => `<a class="hl" href="${c.href}" data-level="${c.l}">
+    <div class="k">${c.k}${lvlBadge(c.l)}</div><div class="v ${c.l}">${c.v}</div>
+    ${c.p !== undefined ? `<div class="bar">${meterBar(c.p, c.l, c.marks, true)}</div>` : ""}</a>`).join("")}</div>`;
+}
+
+function fillsBar() {
+  const total = M.fs[0][2], colors = ["#2563eb", "#0891b2", "#7c3aed", "#64748b"];
+  const segs = M.fills.map((f, i) => { const s = f[1] / total * 100;
+    return `<div class="seg" style="flex:0 0 ${s}%;background:${colors[i]}" title="${f[0]}: ${bytes(f[1])} (${Math.round(s)} % of /)">${s > 8 ? Math.round(s) + " %" : ""}</div>`; }).join("");
+  const free = 100 - rootP;
+  return `<div class="stack">${segs}<div class="seg" style="flex:1;background:var(--border);color:var(--muted)" title="Free: ${bytes(total - M.fs[0][1])}">${free > 8 ? "free" : ""}</div></div>
+    <div class="legend">${M.fills.map((f, i) => `<span><i style="background:${colors[i]}"></i>${f[0]} ${bytes(f[1])}</span>`).join("")}<span><i style="background:var(--border)"></i>Free ${bytes(total - M.fs[0][1])}</span></div>`;
+}
+
+// ---------- Variant A: sections, as today, with meters and tiles ----------
+function variantA() {
+  const sec = (id, title, body, note) => `<section class="group" id="${id}"><h3>${title}</h3>${note ? `<p class="note">${note}</p>` : ""}${body}</section>`;
+  const machine =
+    sec("cpu", "CPU", `<div class="figs">
+      ${meter({ label: "CPU", p: M.cpu, trend: spark(S.cpu, pct, P) })}
+      ${M.cores.map((c, i) => meter({ label: "Core " + i, p: c, trend: spark(S.cores[i], pct, P) })).join("")}
+      ${M.load.map((l, i) => tile({ label: `Load average ${[1, 5, 15][i]} min`, shown: l.toFixed(2), trend: spark(S.load[i], v => v.toFixed(2)) })).join("")}
+      ${tile({ label: "Uptime", shown: M.uptime })}</div>`) +
+    sec("memory", "Memory and swap", `<div class="figs">
+      ${meter({ label: "Memory used", p: memP, t: T.memory, sub: `${bytes(M.memUsed)} of ${bytes(M.memTotal)}`, trend: spark(S.mem, pct, P) })}
+      ${meter({ label: "Swap used", p: swapP, sub: `${bytes(M.swapUsed)} of ${bytes(M.swapTotal)}`, trend: spark(S.swap, pct, P) })}</div>`) +
+    sec("network", "Network", `<div class="figs">${M.net.map((n, i) => tile({ label: n[0], shown: rate(n[1]), trend: spark(S.net[i], rate) })).join("")}</div>`) +
+    sec("disk-io", "Disk I/O", `<div class="figs">${M.disk.map((n, i) => tile({ label: n[0], shown: rate(n[1]), trend: spark(S.disk[i], rate) })).join("")}</div>`) +
+    sec("temperature", "Temperature", `<div class="figs">
+      ${meter({ label: "CPU package", p: M.temp, t: T.cpuTemp, shown: M.temp + " °C", sub: "scale 0–100 °C", trend: spark(S.temp, v => v.toFixed(0) + " °C", P) })}
+      ${M.coreTemps.map((c, i) => meter({ label: c[0], p: c[1], t: T.cpuTemp, shown: c[1] + " °C", trend: spark(S.coreTemps[i], v => v.toFixed(0) + " °C", P) })).join("")}</div>`) +
+    sec("power", "Power Estimate", `<div class="figs">${M.power.map((n, i) => tile({ label: n[0], shown: n[1].toFixed(1) + " W", trend: spark(S.power[i], v => v.toFixed(1) + " W") })).join("")}</div>`) +
+    sec("storage", "Storage", `<div class="figs">
+      ${M.fs.map((f, i) => meter({ label: f[0] + " full", p: f[1] / f[2] * 100, t: T.filesystem, sub: `${bytes(f[1])} of ${bytes(f[2])}`, trend: spark(S.fs[i], pct, P) })).join("")}
+      ${tile({ label: "Unallocated disk space", shown: bytes(M.unallocated) })}</div>`) +
+    sec("fills", "What fills /", fillsBar(), "Measured hourly") +
+    sec("drive-health", "Drive Health", `<p style="margin:0 0 .6rem">${pill("Self-assessment " + M.ssd.verdict, M.ssd.verdict === "FAILED" ? "red" : "normal")} ${pill(M.ssd.errors + " errors", M.ssd.errors ? "red" : "normal")}</p><div class="figs">
+      ${meter({ label: "Remaining life", p: M.ssd.life, t: T.life, sub: "vendor attribute, unverified", trend: spark(S.life, pct, P) })}
+      ${tile({ label: "SSD temperature", shown: M.ssd.temp + " °C", trend: spark(S.ssdTemp, v => v.toFixed(0) + " °C") })}
+      ${tile({ label: "Power-on hours", shown: M.ssd.hours.toLocaleString("en") })}</div>`);
+
+  const apps = `<div class="cards">${D.apps.map(a => {
+    const l = appLevel(a), s = S.apps[a.name];
+    const volMax = Math.max(...a.volumes.map(v => v[1] / v[2] * 100));
+    return `<article class="card ${l === "red" ? "red" : ""}"><header><a href="#">${a.name}</a>${pill(a.sync + ", " + a.health, l)}</header>
+      <div class="meta">${a.pods} Pod${a.pods > 1 ? "s" : ""}</div>
+      <div class="figs">${tile({ label: "CPU", shown: a.cpu.toFixed(2) + " cores", trend: spark(s.cpu, v => v.toFixed(2) + " cores") })}
+      ${tile({ label: "Memory", shown: bytes(a.mem), trend: spark(s.mem, bytes) })}</div>
+      <div style="margin-top:.6rem" class="figs">${a.volumes.map((v, i) => meter({ label: "Volume " + v[0], p: v[1] / v[2] * 100, t: T.volume, sub: `${bytes(v[1])} of ${bytes(v[2])}` })).join("")}</div></article>`;
+  }).join("")}</div>`;
+
+  const vms = `<div class="cards">${D.vms.map(v => { const s = S.vms[v.name], mp = v.memUsed / v.memTotal * 100;
+    return `<article class="card"><header><strong>${v.name}</strong>${pill(v.state, v.state === "running" ? "normal" : "red")}</header>
+      <div class="figs">${meter({ label: "CPU", p: v.cpu, trend: spark(s.cpu, pct, P) })}
+      ${meter({ label: "Memory used", p: mp, sub: `${bytes(v.memUsed)} of ${bytes(v.memTotal)}`, trend: spark(s.mem, pct, P) })}
+      ${tile({ label: "Disk read / write", shown: `${rate(v.disk[0])} / ${rate(v.disk[1])}` })}
+      ${tile({ label: "Network in / out", shown: `${rate(v.net[0])} / ${rate(v.net[1])}` })}</div></article>`; }).join("")}</div>`;
+
+  return `<h2 style="margin-top:1rem">Machine</h2>${machine}<h2 id="apps">Apps</h2>${apps}<h2 id="vms">VMs</h2>${vms}`;
+}
+
+// ---------- Variant B: one dense status board, a row per Series ----------
+function variantB() {
+  const row = (name, viz, num, lvl, trend) => `<tr class="${lvl}"><td class="name" title="${name}">${name}</td><td class="viz">${viz}</td><td class="num">${num}${lvlBadge(lvl)}</td><td class="trend">${trend ?? ""}</td></tr>`;
+  const mrow = (name, p, t, num, trend, marks) => { const l = level(p, t); return row(name, meterBar(p, l, marks ?? (t ? [t.amber, t.red] : [])), num ?? pct(p), l, trend); };
+  const vrow = (name, num, trend) => row(name, "", num, "", trend);
+  const head = (id, t) => `<tr id="${id}"><th colspan="4">${t}</th></tr>`;
+  let r = "";
+  r += head("cpu", "CPU") + mrow("CPU", M.cpu, null, null, spark(S.cpu, pct, P)) +
+    M.cores.map((c, i) => mrow("Core " + i, c, null, null, spark(S.cores[i], pct, P))).join("") +
+    M.load.map((l, i) => vrow(`Load average ${[1, 5, 15][i]} min`, l.toFixed(2), spark(S.load[i], v => v.toFixed(2)))).join("") + vrow("Uptime", M.uptime);
+  r += head("memory", "Memory and swap") + mrow("Memory used", memP, T.memory, `${pct(memP)} · ${bytes(M.memUsed)}`, spark(S.mem, pct, P)) +
+    mrow("Swap used", swapP, null, `${pct(swapP)} · ${bytes(M.swapUsed)}`, spark(S.swap, pct, P));
+  r += head("network", "Network") + M.net.map((n, i) => vrow(n[0], rate(n[1]), spark(S.net[i], rate))).join("");
+  r += head("disk-io", "Disk I/O") + M.disk.map((n, i) => vrow(n[0], rate(n[1]), spark(S.disk[i], rate))).join("");
+  r += head("temperature", "Temperature") + mrow("CPU package", M.temp, T.cpuTemp, M.temp + " °C", spark(S.temp, v => v.toFixed(0) + " °C", P)) +
+    M.coreTemps.map((c, i) => mrow(c[0], c[1], T.cpuTemp, c[1] + " °C", spark(S.coreTemps[i], v => v.toFixed(0) + " °C", P))).join("");
+  r += head("power", "Power Estimate") + M.power.map((n, i) => vrow(n[0], n[1].toFixed(1) + " W", spark(S.power[i], v => v.toFixed(1) + " W"))).join("");
+  r += head("storage", "Storage") + M.fs.map((f, i) => mrow(f[0] + " full", f[1] / f[2] * 100, T.filesystem, `${pct(f[1] / f[2] * 100)} · ${bytes(f[1])}`, spark(S.fs[i], pct, P))).join("") +
+    vrow("Unallocated", bytes(M.unallocated)) + `<tr><td class="name">What fills /</td><td colspan="3">${fillsBar()}</td></tr>`;
+  r += head("drive-health", "Drive Health") + row("Self-assessment", "", pill(M.ssd.verdict, M.ssd.verdict === "FAILED" ? "red" : "normal"), "") +
+    mrow("Remaining life", M.ssd.life, T.life, null, spark(S.life, pct, P)) + vrow("SSD temperature", M.ssd.temp + " °C", spark(S.ssdTemp, v => v.toFixed(0) + " °C")) +
+    vrow("Power-on hours", M.ssd.hours.toLocaleString("en")) + row("Error counters", "", pill(M.ssd.errors + " errors", M.ssd.errors ? "red" : "normal"), "");
+  r += head("apps", "Apps");
+  for (const a of D.apps) {
+    const l = appLevel(a), s = S.apps[a.name];
+    r += row(`<a href="#">${a.name}</a>`, pill(a.sync + ", " + a.health, l) + ` <span style="color:var(--muted);font-size:.78rem">${a.pods} Pod${a.pods > 1 ? "s" : ""}</span>`, `${a.cpu.toFixed(2)} cores · ${bytes(a.mem)}`, l === "red" ? "red" : "", spark(s.cpu, v => v.toFixed(2) + " cores"));
+    a.volumes.forEach(v => r += mrow(`&nbsp;&nbsp;↳ Volume ${v[0]}`, v[1] / v[2] * 100, T.volume, `${pct(v[1] / v[2] * 100)} · ${bytes(v[1])}`));
+  }
+  r += head("vms", "VMs");
+  for (const v of D.vms) {
+    const s = S.vms[v.name], mp = v.memUsed / v.memTotal * 100;
+    r += row(`<strong style="color:var(--text)">${v.name}</strong>`, pill(v.state, v.state === "running" ? "normal" : "red"), "", "");
+    r += mrow("&nbsp;&nbsp;↳ CPU", v.cpu, null, null, spark(s.cpu, pct, P)) + mrow("&nbsp;&nbsp;↳ Memory used", mp, null, `${pct(mp)} · ${bytes(v.memUsed)}`, spark(s.mem, pct, P)) +
+      vrow("&nbsp;&nbsp;↳ Disk read / write", `${rate(v.disk[0])} / ${rate(v.disk[1])}`) + vrow("&nbsp;&nbsp;↳ Network in / out", `${rate(v.net[0])} / ${rate(v.net[1])}`);
+  }
+  return `<table class="board">${r}</table>`;
+}
+
+// ---------- Variant C: every limit in one list, worst first; activity beside it ----------
+function variantC() {
+  // Closeness: share of the way to red (falling thresholds inverted), so the most worrying rows float up.
+  const lim = [];
+  const add = (name, scope, p, t, num, href) => lim.push({ name, scope, p, t, num, href, l: level(p, t),
+    close: t ? (t.falling ? (100 - p) / (100 - t.red) : p / t.red) : p / 100 * 0.8 });
+  add("Memory", "Machine", memP, T.memory, `${pct(memP)}`, "#memory");
+  add("Swap", "Machine", swapP, null, pct(swapP));
+  add("CPU", "Machine", M.cpu, null, pct(M.cpu), "#cpu");
+  add("CPU package", "Machine", M.temp, T.cpuTemp, M.temp + " °C", "#temperature");
+  M.fs.forEach(f => add(f[0] + " full", "Storage", f[1] / f[2] * 100, T.filesystem, `${pct(f[1] / f[2] * 100)} of ${bytes(f[2])}`, "#storage"));
+  add("SSD remaining life", "Drive Health", M.ssd.life, T.life, pct(M.ssd.life), "#drive-health");
+  D.apps.forEach(a => a.volumes.forEach(v => add(`${a.name} / ${v[0]}`, "Volume", v[1] / v[2] * 100, T.volume, `${pct(v[1] / v[2] * 100)} of ${bytes(v[2])}`)));
+  D.vms.forEach(v => add(v.name + " memory", "VM", v.memUsed / v.memTotal * 100, null, pct(v.memUsed / v.memTotal * 100)));
+  lim.sort((a, b) => b.close - a.close);
+  const limits = lim.map(x => `<div class="row ${x.l}"><span class="name" title="${x.name}">${x.name}<span class="scope">${x.scope}</span></span>
+    ${meterBar(x.p, x.l, x.t ? [x.t.amber, x.t.red] : [])}<span class="num">${x.num}${lvlBadge(x.l)}</span></div>`).join("");
+
+  const activity = `<div class="figs">
+    ${M.net.map((n, i) => tile({ label: n[0], shown: rate(n[1]), trend: spark(S.net[i], rate) })).join("")}
+    ${M.disk.map((n, i) => tile({ label: n[0], shown: rate(n[1]), trend: spark(S.disk[i], rate) })).join("")}
+    ${tile({ label: "Power (package)", shown: M.power[0][1].toFixed(1) + " W", trend: spark(S.power[0], v => v.toFixed(1) + " W") })}
+    ${tile({ label: "Load average 1 min", shown: M.load[0].toFixed(2), trend: spark(S.load[0], v => v.toFixed(2)) })}
+    ${tile({ label: "CPU", shown: pct(M.cpu), trend: spark(S.cpu, pct, P) })}
+    ${tile({ label: "SSD temperature", shown: M.ssd.temp + " °C", trend: spark(S.ssdTemp, v => v.toFixed(0) + " °C") })}
+    ${tile({ label: "Uptime", shown: M.uptime })}
+    ${tile({ label: "Power-on hours", shown: M.ssd.hours.toLocaleString("en") })}</div>
+    <h3 style="font-size:.95rem;margin:1.25rem 0 .5rem">What fills /</h3>${fillsBar()}`;
+
+  const strip = (items) => `<div class="strip">${items}</div>`;
+  const apps = strip(D.apps.map(a => `<a href="#" title="${a.pods} Pods, ${a.cpu.toFixed(2)} cores, ${bytes(a.mem)}">${pill(a.name + (appLevel(a) === "red" ? " — " + a.sync : ""), appLevel(a))}</a>`).join(""));
+  const vms = strip(D.vms.map(v => pill(v.name + " " + v.state, v.state === "running" ? "normal" : "red")).join(""));
+
+  return `<div class="split"><section class="limits"><h2 style="margin-top:1rem">Limits <span class="note" style="font-weight:400">closest to red first</span></h2>${limits}</section>
+    <section class="activity"><h2 style="margin-top:1rem">Activity <span class="note" style="font-weight:400">last 24 h</span></h2>${activity}</section></div>
+    <h2 id="apps">Apps</h2>${apps}<h2 id="vms">VMs</h2>${vms}
+    <p class="note" style="margin-top:1.5rem">Per-core, per-Series detail would move to a Machine page (not built in this mock).</p>`;
+}
+
+// ---------- Render + switcher ----------
+const VARIANTS = { A: ["Sections", variantA], B: ["Status board", variantB], C: ["Limits vs activity", variantC] };
+const KEYS = Object.keys(VARIANTS);
+function render(v) {
+  if (!VARIANTS[v]) v = "A";
+  seed = 7; sparkId = 0;
+  document.getElementById("app").innerHTML = `<h1>homelab</h1><p class="lastread">Last read 4 s ago</p>
+    <div class="proto-note">PROTOTYPE (#30): made-up values. Variant ${v}: ${VARIANTS[v][0]}. Use ← → to switch.</div>
+    ${headline()}${VARIANTS[v][1]()}`;
+  document.getElementById("vlabel").textContent = `${v} (${VARIANTS[v][0]})`;
+  return v;
+}
+const fromUrl = () => (location.hash.slice(1) || new URLSearchParams(location.search).get("variant") || "A").toUpperCase();
+let current = render(fromUrl());
+addEventListener("hashchange", () => { current = render(fromUrl()); });
+function go(step) {
+  current = render(KEYS[(KEYS.indexOf(current) + step + KEYS.length) % KEYS.length]);
+  try { history.replaceState(null, "", "#" + current.toLowerCase()); } catch (e) {}
+}
+document.getElementById("prev").onclick = () => go(-1);
+document.getElementById("next").onclick = () => go(1);
+addEventListener("keydown", e => {
+  if (e.target.closest("input,textarea,[contenteditable]")) return;
+  if (e.key === "ArrowLeft") go(-1); if (e.key === "ArrowRight") go(1);
+});
+
+// Sparkline hover: value at the pointer, "h ago" relative to now (96 points over 24 h = 15 min each).
+const tip = document.getElementById("tip");
+document.addEventListener("mousemove", e => {
+  const svg = e.target.closest && e.target.closest("svg[data-spark]");
+  if (!svg) { tip.style.display = "none"; return; }
+  const { values, fmt } = sparkData[svg.dataset.spark];
+  const r = svg.getBoundingClientRect(), i = Math.round((e.clientX - r.left) / r.width * (values.length - 1));
+  const ago = (values.length - 1 - i) * 15;
+  tip.textContent = `${fmt(values[Math.max(0, Math.min(values.length - 1, i))])} · ${ago === 0 ? "now" : ago < 60 ? ago + " min ago" : (ago / 60).toFixed(1) + " h ago"}`;
+  tip.style.display = "block"; tip.style.left = (e.clientX + 12) + "px"; tip.style.top = (e.clientY - 28) + "px";
+});
+</script>
+</body>
+</html>
