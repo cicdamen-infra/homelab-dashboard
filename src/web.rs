@@ -10,6 +10,7 @@ use axum::{Json, Router};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
+use crate::explain::{self, Explanation};
 use crate::level::{Level, Threshold};
 use crate::series::{
     CPU_PERCENT, CPU_TEMPERATURE_PACKAGE, FS_ROOT_FREE_BYTES, FS_ROOT_TOTAL_BYTES,
@@ -163,18 +164,19 @@ const PAGE_REFRESH_SECS: u64 = crate::COLLECT_EVERY.as_secs();
 /// How often a page reloads itself whole when scripts don't run: rarely, as a reload blanks it.
 const NO_SCRIPT_REFRESH_SECS: u64 = 60;
 
-/// A whole page titled `title` (already escaped), with `body` and then uPlot and `script` to draw its charts. It
+/// A whole page titled `title` (already escaped), with `body`, the explanations its ⓘ buttons open, and then uPlot and `script` to draw its charts. It
 /// refreshes itself in place every [`PAGE_REFRESH_SECS`] (see [`REFRESH_JS`]), or reloads every
 /// [`NO_SCRIPT_REFRESH_SECS`] without scripts.
 fn page(title: &str, body: &str, script: &str) -> String {
     let refresh = PAGE_REFRESH_SECS * 1000;
+    let explanations = explanations(body);
     let no_script_refresh = NO_SCRIPT_REFRESH_SECS;
     format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <noscript><meta http-equiv=\"refresh\" content=\"{no_script_refresh}\"></noscript><title>{title}</title>\
          <link rel=\"stylesheet\" href=\"/static/uplot.css\"><style>{STYLE}</style></head><body>\
-         {body}<script src=\"/static/uplot.js\"></script><script>{script}</script>\
+         {body}{explanations}<script src=\"/static/uplot.js\"></script><script>{script}</script>\
          <script>const REFRESH_MS = {refresh};{REFRESH_JS}</script></body></html>"
     )
 }
@@ -243,7 +245,23 @@ const STYLE: &str = "\
     td.full{width:40%;min-width:6rem}\
     td.full .meter-bar{margin-bottom:.15rem}\
     td.full span.share{font-size:.8rem}\
-    tr.level-red th,tr.level-red td{color:var(--red)}";
+    tr.level-red th,tr.level-red td{color:var(--red)}\
+    .sparkline .name{display:flex;align-items:center;gap:.2rem;min-width:0}\
+    .info{position:relative;flex:none;display:inline-flex;align-items:center;justify-content:center;width:1.1rem;height:1.1rem;\
+    margin:0 0 0 .2rem;padding:0;border:1px solid var(--muted);border-radius:50%;background:var(--bg);color:var(--muted);\
+    font-family:inherit;font-size:.7rem;font-weight:600;font-style:normal;line-height:1;cursor:pointer;vertical-align:middle;touch-action:manipulation}\
+    .info:hover,.info:focus-visible{color:var(--ink);border-color:var(--ink)}\
+    .info::before{content:\"\";position:absolute;inset:-.5rem}\
+    .headline-item{position:relative;display:flex;min-width:0}\
+    .headline-item .headline-cell{flex:1;min-width:0;padding-right:1.7rem}\
+    .headline-item>.info{position:absolute;top:.55rem;right:.55rem;margin:0}\
+    .explain{max-width:min(26rem,calc(100vw - 2rem));margin:auto;padding:1rem 1.1rem;border:1px solid var(--line);\
+    border-radius:10px;background:var(--bg);color:var(--ink);box-shadow:0 10px 30px rgba(0,0,0,.18);font-size:.95rem;line-height:1.45}\
+    .explain::backdrop{background:rgba(17,24,39,.35)}\
+    .explain strong{display:block;font-size:1.05rem;margin-bottom:.35rem}\
+    .explain p{margin:0 0 .6rem}\
+    .explain .levels{color:var(--muted);font-size:.85rem}\
+    .explain .close{font:inherit;font-size:.85rem;padding:.3rem .9rem;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);cursor:pointer}";
 
 /// Draws every `.sparkline .chart` and `.week-chart .chart` in the document from the points in its `data-points`
 /// (`{"t": [Unix seconds, ...], "v": [value, ...]}`), over the window between its `data-from` and `data-to`.
@@ -288,10 +306,13 @@ drawCharts();
 
 /// Every `REFRESH_MS`, fetches the page again and swaps in its body, then redraws the charts in place with
 /// `drawCharts`. Body and charts change in one task, so the browser never paints the page between them. A failed
-/// fetch keeps what is shown and tries again next time.
+/// fetch keeps what is shown and tries again next time. While an explanation is open it waits, as the swap would
+/// close it.
 const REFRESH_JS: &str = r##"
+const explaining = () => { try { return document.querySelector(".explain:popover-open") !== null; } catch (e) { return false; } };
 setInterval(async () => {
   try {
+    if (explaining()) return;
     const r = await fetch(location.href, {cache: "no-store"});
     if (!r.ok) return;
     const doc = new DOMParser().parseFromString(await r.text(), "text/html");
@@ -470,8 +491,9 @@ fn sparkline(
         ),
         None => ("tile", String::new()),
     };
+    let info = explain::for_metric(&series.metric).map_or(String::new(), info_button);
     format!(
-        "<figure class=\"sparkline {kind}\"><figcaption><span class=\"label\">{}</span>\
+        "<figure class=\"sparkline {kind}\"><figcaption><span class=\"name\"><span class=\"label\">{}</span>{info}</span>\
          <span class=\"value {}\" data-level=\"{}\">{}</span></figcaption>{meter}{}</figure>",
         escape(&series.label),
         level.css_class(),
@@ -622,10 +644,11 @@ fn self_assessment(shared: &Shared) -> String {
     };
     format!(
         "<p class=\"self-assessment\">Self-assessment \
-         <span class=\"value pill {}\" data-level=\"{}\">{}</span></p>",
+         <span class=\"value pill {}\" data-level=\"{}\">{}</span>{}</p>",
         level.css_class(),
         level.key(),
-        verdict.as_str()
+        verdict.as_str(),
+        info("self_assessment"),
     )
 }
 
@@ -747,17 +770,29 @@ fn headline(shared: &Shared) -> String {
     };
 
     let cells = [
-        ("CPU", "#cpu", cpu),
-        ("Memory", "#memory", memory),
-        ("/ full", "#storage", root),
-        ("CPU temperature", "#temperature", temperature),
-        ("SSD life", "#drive_health", ssd),
-        ("Apps healthy", "#apps", apps),
-        ("VMs running", "#vms", vms),
+        ("CPU", "#cpu", "headline_cpu", cpu),
+        ("Memory", "#memory", "headline_memory", memory),
+        ("/ full", "#storage", "headline_root_full", root),
+        (
+            "CPU temperature",
+            "#temperature",
+            "headline_cpu_temperature",
+            temperature,
+        ),
+        ("SSD life", "#drive_health", "headline_ssd_life", ssd),
+        ("Apps healthy", "#apps", "headline_apps", apps),
+        ("VMs running", "#vms", "headline_vms", vms),
     ];
+    // The ⓘ sits beside the cell's link, not in it: a button inside a link would follow it.
     let cells: String = cells
         .into_iter()
-        .map(|(label, href, cell)| headline_cell(label, href, cell))
+        .map(|(label, href, explanation, cell)| {
+            format!(
+                "<div class=\"headline-item\">{}{}</div>",
+                headline_cell(label, href, cell),
+                info(explanation)
+            )
+        })
         .collect();
     format!("<nav class=\"headline\" aria-label=\"Headline\">{cells}</nav>")
 }
@@ -1123,7 +1158,11 @@ fn volumes_table(volumes: &[Volume], usage: &VolumeUsage, meters: bool) -> Strin
     if volumes.is_empty() {
         return String::new();
     }
-    let full_heading = if meters { "<th>Full</th>" } else { "" };
+    let full_heading = if meters {
+        format!("<th>Full{}</th>", info("volume_full"))
+    } else {
+        String::new()
+    };
     let mut out = format!(
         "<div class=\"volumes-table\"><table><thead><tr><th>Volume</th><th>Used</th><th>Capacity</th>{full_heading}</tr></thead><tbody>",
     );
@@ -1244,11 +1283,12 @@ fn apps_header(shared: &Shared, read_at: Option<Timestamp>) -> Result<String, St
 fn app_status(app: &crate::sources::App) -> String {
     let level = app.level();
     format!(
-        "<p class=\"status pill {}\" data-level=\"{}\">{}, {}</p>",
+        "<p class=\"status pill {}\" data-level=\"{}\">{}, {}{}</p>",
         level.css_class(),
         level.key(),
         escape(&app.sync),
         escape(&app.health),
+        info("app_status"),
     )
 }
 
@@ -1272,8 +1312,10 @@ fn week_charts(shared: &Shared, subject: &str) -> String {
 
 /// A table of Pods: each with its phase, restarts, CPU and memory, red when crash-looping or not ready.
 fn pods_table(pods: &[crate::sources::Pod]) -> String {
-    let mut out = String::from(
-        "<div class=\"pods-table\"><table><thead><tr><th>Pod</th><th>Phase</th><th>Restarts</th><th>CPU</th><th>Memory</th></tr></thead><tbody>",
+    let mut out = format!(
+        "<div class=\"pods-table\"><table><thead><tr><th>Pod</th><th>Phase{}</th><th>Restarts{}</th><th>CPU</th><th>Memory</th></tr></thead><tbody>",
+        info("pod_phase"),
+        info("pod_restarts"),
     );
     for pod in pods {
         let level = pod.level();
@@ -1378,6 +1420,41 @@ fn vms(shared: &Shared) -> String {
          <p class=\"read-at\">Last read {read_at}</p>"
     ));
     out
+}
+
+/// The ⓘ button that opens the explanation named `key`, which must be one of [`explain::ALL`].
+fn info(key: &str) -> String {
+    info_button(explain::by_key(key).unwrap_or_else(|| panic!("no explanation {key}")))
+}
+
+/// The ⓘ button that opens `explanation`, a popover the page holds once at its end (see [`explanations`]).
+fn info_button(explanation: &Explanation) -> String {
+    format!(
+        "<button type=\"button\" class=\"info\" popovertarget=\"info-{}\" aria-label=\"What does {} mean?\">i</button>",
+        explanation.key,
+        escape(explanation.title),
+    )
+}
+
+/// The explanations the ⓘ buttons in `body` open, each once, as popovers: shown on top of the page, closed by
+/// tapping outside it or Close.
+fn explanations(body: &str) -> String {
+    explain::ALL
+        .iter()
+        .filter(|e| body.contains(&format!("popovertarget=\"info-{}\"", e.key)))
+        .map(|e| {
+            let levels = e.threshold.map_or(String::new(), |t| {
+                format!("<p class=\"levels\">{}</p>", escape(&t.describe()))
+            });
+            format!(
+                "<div class=\"explain\" id=\"info-{key}\" popover><strong>{}</strong><p>{}</p>{levels}\
+                 <button type=\"button\" class=\"close\" popovertarget=\"info-{key}\" popovertargetaction=\"hide\">Close</button></div>",
+                escape(e.title),
+                escape(e.text),
+                key = e.key,
+            )
+        })
+        .collect()
 }
 
 /// Text as one segment of a URL path: anything but ASCII letters, digits, `-`, `_`, `.` and `~` percent-encoded, so

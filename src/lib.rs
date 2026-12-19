@@ -1,6 +1,7 @@
 //! Homelab dashboard: a read-only status page for the homelab. See `GLOSSARY.md` for the terms used here.
 
 pub mod clock;
+mod explain;
 pub mod level;
 mod login;
 pub mod series;
