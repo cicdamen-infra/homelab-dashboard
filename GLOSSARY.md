@@ -27,7 +27,7 @@ A virtual machine running on a **Machine** outside the cluster, such as Home Ass
 _Avoid_: Guest, domain, App
 
 **Sandbox**:
-An agent environment from the `agents` **App**; shown like any other **Pod**, with no special treatment.
+A coding agent environment from the `coding-agents` **App**; shown like any other **Pod**, with no special treatment.
 
 ### What is measured
 
